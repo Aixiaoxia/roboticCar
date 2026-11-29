@@ -1,0 +1,4 @@
+#!/usr/bin/python3
+from bunker_tag_follower.terminal_control import main
+
+main()

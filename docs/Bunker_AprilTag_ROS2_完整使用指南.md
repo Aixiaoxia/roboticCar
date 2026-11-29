@@ -130,6 +130,9 @@ sudo ip link set can0 up type can bitrate 500000
 # 无图形桌面，不打开控制窗口；另用 /follow/enable 服务操作
 ~/agx_ws/scripts/start_all.sh panel:=false
 
+# 树莓派前台终端，Enter 使能，Q 停止跟随，Ctrl+C 退出
+~/agx_ws/scripts/start_all.sh --cli
+
 # 普通 Bunker，而非 Mini
 ~/agx_ws/scripts/start_all.sh is_bunker_mini:=false
 ```

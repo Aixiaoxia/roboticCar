@@ -21,7 +21,18 @@
 
 一个终端启动全部节点及图像/状态/使能停止控制窗口。默认保持禁用，点击窗口“使能跟随”才可能运动。
 完整操作步骤和可选参数见 [使用指南的一键启动部分](../../docs/Bunker_AprilTag_ROS2_完整使用指南.md)。
-ROS 入口为 `ros2 launch bunker_tag_follower bringup.launch.py`；无桌面用 `panel:=false`。
+
+## 树莓派终端模式
+
+本机终端或交互式 SSH 登录后运行：
+
+```bash
+~/agx_ws/scripts/start_all.sh --cli
+```
+
+启动后默认禁用。看到键盘提示后，按 **Enter** 请求使能跟随，按 **Q** 立即请求停止并保持程序运行，再按 **Enter** 可以重新使能。按 **Ctrl+C** 退出整套节点。键盘操作使用与 UI 相同的 `/follow/enable` 服务，继续由速度保护节点判断是否允许运动。
+
+直接使用 ROS 启动时，先执行 `source ~/agx_ws/setup_humble.bash`，再运行 `ros2 launch bunker_tag_follower bringup.launch.py panel:=false keyboard:=true start_overlay:=false`。SSH 远程直接执行启动命令时，用 `ssh -t` 分配终端。`panel:=false` 单独使用时仍是无交互启动。
 
 # 当前更新：固定相机实车通道
 

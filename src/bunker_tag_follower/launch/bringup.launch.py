@@ -27,7 +27,9 @@ def build_stack(context):
 
     flags = {name: boolean(name) for name in (
         'hardware', 'centered_forward_mount', 'start_camera', 'start_detector',
-        'start_base', 'start_overlay', 'start_follow', 'start_depth_monitor', 'panel')}
+        'start_base', 'start_overlay', 'start_follow', 'start_depth_monitor', 'panel', 'keyboard')}
+    if flags['panel'] and flags['keyboard']:
+        raise RuntimeError('Use panel:=false with keyboard:=true')
     mode = value('mode')
     if mode not in ('handheld', 'mounted') or (flags['hardware'] and mode != 'mounted'):
         raise RuntimeError('Hardware output requires mode:=mounted')
@@ -124,6 +126,10 @@ def build_stack(context):
         actions.append(Node(package='bunker_tag_follower', executable='control_panel',
                             name='follow_control_panel', output='screen',
                             parameters=[{'hardware': flags['hardware']}]))
+    if flags['keyboard']:
+        actions.append(Node(package='bunker_tag_follower', executable='terminal_control',
+                            name='follow_terminal_control', output='screen',
+                            on_exit=[EmitEvent(event=Shutdown(reason='Terminal control exited'))]))
     return actions
 
 
@@ -143,6 +149,7 @@ def generate_launch_description():
         'start_follow': ('true', 'Start follower and independent velocity guard'),
         'start_depth_monitor': ('true', 'Start depth proximity and timeout monitoring'),
         'panel': ('true', 'Open the image and enable/stop control window'),
+        'keyboard': ('false', 'Read Enter and Q from the foreground terminal'),
         'config': (str(share/'config'/'follow.yaml'), 'Follower and depth configuration file'),
     }
     return LaunchDescription([
