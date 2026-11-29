@@ -10,6 +10,7 @@ import rclpy
 from apriltag_msgs.msg import AprilTagDetectionArray
 from cv_bridge import CvBridge
 from rclpy.duration import Duration
+from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -22,6 +23,7 @@ class ExtrinsicRecorder:
         self.node.declare_parameter('camera_info_topic', '/camera/color/camera_info')
         self.node.declare_parameter('detections_topic', '/apriltag/detections')
         self.node.declare_parameter('odom_frame', 'odom')
+        self.odom_topic = self.node.declare_parameter('odom_topic', '/odom').value
         self.node.declare_parameter('base_frame', 'base_link')
         self.node.declare_parameter('camera_link_frame', 'camera_link')
         self.node.declare_parameter('camera_frame', 'camera_color_optical_frame')
@@ -169,6 +171,12 @@ class ExtrinsicRecorder:
                 'quaternion_xyzw': [q.x, q.y, q.z, q.w]}
 
     def capture(self):
+        for topic in (self.odom_topic, self.image_topic, self.detections_topic):
+            count = self.node.count_publishers(topic)
+            if count != 1:
+                self.set_status(f'未记录：{topic} 有 {count} 个发布者；标定需要恰好一个。')
+                return
+
         with self.lock:
             if self.image_stamp is None:
                 self.set_status('尚未收到相机图像')
@@ -317,7 +325,7 @@ class ExtrinsicRecorder:
 
 
 def main():
-    rclpy.init()
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     recorder = ExtrinsicRecorder()
     try:
         try:

@@ -27,19 +27,41 @@ Visualization Manager:
       Show Names: true
       Value: true
     - Class: rviz_default_plugins/PointCloud2
-      Name: 3D Reconstructed Cloud (optional)
-      Enabled: false
+      Name: RTAB-Map 3D Map
+      Enabled: true
       Topic:
         Depth: 2
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /rtabmap/cloud_map
-      Style: Points
+      Style: Flat Squares
       Size (Pixels): 2
       Size (m): 0.02
       Color Transformer: RGB8
       Use Fixed Frame: true
+      Value: true
+    - Class: rviz_default_plugins/LaserScan
+      Name: 2D LiDAR
+      Enabled: false
+      Color: 237; 51; 59
+      Color Transformer: FlatColor
+      Style: Points
+      Size (Pixels): 3
+      Topic:
+        Reliability Policy: Best Effort
+        Value: /scan
+      Value: false
+    - Class: rtabmap_rviz_plugins/MapCloud
+      Name: RGB-D Color Map
+      Enabled: false
+      Cloud from scan: false
+      Cloud decimation: 4
+      Cloud max depth (m): 4
+      Color Transformer: RGB8
+      Topic:
+        Reliability Policy: Reliable
+        Value: /rtabmap/mapData
       Value: false
   Global Options:
     Fixed Frame: map
@@ -50,12 +72,16 @@ Visualization Manager:
     - Class: rviz_default_plugins/Select
   Views:
     Current:
-      Class: rviz_default_plugins/TopDownOrtho
-      Name: Top Down
-      Scale: 12
-      Target Frame: <Fixed Frame>
-      X: 0
-      Y: 0
+      Class: rviz_default_plugins/ThirdPersonFollower
+      Name: Bunker Follow View
+      Distance: 4
+      Pitch: 0.4
+      Yaw: 3.141593
+      Target Frame: base_link
+      Focal Point:
+        X: 1.3
+        Y: 0
+        Z: 0
     Saved: ~
 Window Geometry:
   Width: 1100

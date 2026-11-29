@@ -1,3 +1,18 @@
 #!/usr/bin/python3
+import os
+
+# The VS Code snap can pass GTK paths from a different runtime to system Qt.
+for key in (
+    'GSETTINGS_SCHEMA_DIR', 'GTK_PATH', 'GTK_EXE_PREFIX',
+    'GTK_IM_MODULE_FILE', 'XDG_DATA_DIRS',
+):
+    inherited_paths = os.environ.get(key, '').split(':')
+    paths = [path for path in inherited_paths if '/snap/code/' not in path]
+    if paths != inherited_paths:
+        if any(paths):
+            os.environ[key] = ':'.join(paths)
+        else:
+            os.environ.pop(key, None)
+
 from bunker_tag_follower.control_panel import main
 main()

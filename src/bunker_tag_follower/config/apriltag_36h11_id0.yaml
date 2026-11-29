@@ -4,7 +4,8 @@
     family: '36h11'
     # Physical edge size is supplied explicitly by launch argument tag_size.
     max_hamming: 0
-    qos_profile: latest
+    # Reliable delivery avoids dropped raw image samples on the local ROS graph.
+    qos_profile: default
     max_image_age: 0.1
     detector:
       threads: 2

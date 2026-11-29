@@ -23,6 +23,7 @@
   <exec_depend>astra_camera</exec_depend>
   <exec_depend>bunker_base</exec_depend>
   <exec_depend>bunker_msgs</exec_depend>
+  <depend>bunker_follow_msgs</depend>
   <exec_depend>apriltag_ros</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <exec_depend>python_qt_binding</exec_depend>

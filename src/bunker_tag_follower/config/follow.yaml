@@ -6,7 +6,7 @@
 # 1. 共用限速：同时用于跟随控制器和独立速度保护，只需修改这一处。
 /**:
   ros__parameters:
-    max_linear: 1.0            # 前进速度上限，m/s；不代表始终按此速度行驶
+    max_linear: 0.5            # 前进速度上限，m/s；不代表始终按此速度行驶
     max_angular: 0.5           # 左右转向速度上限，rad/s
 
 # 2. 加速度与指令保护
@@ -27,7 +27,7 @@ tag_follower:
     maximum_distance: 10.0     # 大于此距离停止跟随，米
     linear_gain: 0.2          # 距离误差 -> 前进速度；增大响应更强
     angular_gain: 0.6         # 左右偏角 -> 转向速度；增大转向更强
-    controller_mode: proportional # proportional / outer_pi / cascade_pi
+    controller_mode: cascade_pi # proportional / outer_pi / cascade_pi
     distance_kp: 0.6
     distance_ki: 0.12
     heading_kp: 2.0
@@ -61,7 +61,7 @@ tag_follower:
 follow_depth_clearance:
   ros__parameters:
     depth_topic: /camera/depth/image_raw
-    stop_distance: 0.2        # 相机深度小于此值停车，米；不是车头净空
+    stop_distance: 0.5        # 相机深度小于此值停车，米；不是车头净空
     minimum_valid_fraction: 0.2 # 全图有效深度最低比例，0.2 = 20%
     check_blind_sectors: false # 是否检查局部分区盲区
     minimum_tile_valid_fraction: 0.15 # 上一项启用时，分区有效率阈值

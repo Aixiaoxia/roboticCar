@@ -34,6 +34,8 @@
 
 直接使用 ROS 启动时，先执行 `source ~/agx_ws/setup_humble.bash`，再运行 `ros2 launch bunker_tag_follower bringup.launch.py panel:=false keyboard:=true start_overlay:=false`。SSH 远程直接执行启动命令时，用 `ssh -t` 分配终端。`panel:=false` 单独使用时仍是无交互启动。
 
+相机帧之间沿用最近一次有效观测，短暂漏检不会刷新观测有效期。保护节点以 20 Hz 对正常线速度和角速度变化做限斜率，参数为 `linear_accel` 和 `angular_accel`。丢标超时、过近、深度拦截、指令超时和人工停止直接归零。可对照 `/follow/candidate` 与保护后的速度话题查看效果。
+
 # 当前更新：固定相机实车通道
 
 完整现场步骤见 [完整使用指南第 0 节](../../docs/Bunker_AprilTag_ROS2_完整使用指南.md)。
@@ -75,7 +77,8 @@ Astra -> apriltag_ros -> /apriltag/detections + /tf
                                   |
                             tag_follower
                            /             \
-       /follow/cmd_vel_preview          /follow/candidate (TwistStamped)
+       /follow/candidate (TwistStamped)  /follow/guard_candidate (VelocityCandidate)
+       /follow/cmd_vel_preview
                                                     |
                                         follow_velocity_guard
                                                     |

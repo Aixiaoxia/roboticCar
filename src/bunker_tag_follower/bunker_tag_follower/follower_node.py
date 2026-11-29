@@ -11,6 +11,7 @@ from rclpy.time import Time
 from geometry_msgs.msg import PoseStamped, Twist, TwistStamped
 from std_msgs.msg import String
 from apriltag_msgs.msg import AprilTagDetectionArray
+from bunker_follow_msgs.msg import VelocityCandidate
 from tf2_ros import Buffer, TransformListener, TransformException
 
 from .kalman import PlanarKalmanFilter
@@ -86,6 +87,7 @@ class TagFollower(Node):
             AprilTagDetectionArray, self.settings['detections_topic'], self.on_detection,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
         self.candidate_pub = self.create_publisher(TwistStamped, '/follow/candidate', 1)
+        self.guard_pub = self.create_publisher(VelocityCandidate, '/follow/guard_candidate', 1)
         self.preview_pub = self.create_publisher(Twist, '/follow/cmd_vel_preview', 1)
         self.target_pub = self.create_publisher(PoseStamped, '/follow/target', 1)
         self.filtered_target_pub = self.create_publisher(PoseStamped, '/follow/filtered_target', 1)
@@ -148,8 +150,7 @@ class TagFollower(Node):
         stamp = msg.header.stamp.sec*10**9 + msg.header.stamp.nanosec
         age = (self.get_clock().now().nanoseconds-stamp)/1e9
         if not -0.05 <= age <= self.settings['observation_timeout']:
-            self.reset_target('stale_detection')
-            return
+            return  # A late frame cannot replace the last accepted observation.
         if stamp <= self.last_seen_stamp:
             return  # Repeated messages must not keep a stale target alive.
         self.last_seen_stamp = stamp
@@ -157,8 +158,13 @@ class TagFollower(Node):
                  and d.family == 'tag36h11' and d.hamming == 0
                  and math.isfinite(d.decision_margin)
                  and d.decision_margin >= self.settings['minimum_margin']]
-        if len(valid) != 1 or msg.header.frame_id != self.settings['camera_frame']:
+        if len(valid) > 1 or msg.header.frame_id != self.settings['camera_frame']:
             self.reset_target('target_missing_or_rejected')
+            return
+        if not valid:
+            # A missed frame does not renew the last observation's deadline.
+            if self.observation is None and self.pending is None:
+                self.reason = 'target_missing_or_rejected'
             return
         self.pending = (msg.header, time.monotonic())
 
@@ -171,7 +177,9 @@ class TagFollower(Node):
         timeout = self.settings['observation_timeout']
         if (not -0.05 <= (now-stamp)/1e9 <= timeout
                 or time.monotonic()-received > timeout):
-            self.reset_target('observation_timeout')
+            self.pending = None
+            if self.observation is None:
+                self.reset_target('observation_timeout')
             return
         optical_planar = (self.settings['mode'] == 'handheld'
                           or self.settings['centered_forward_mount'])
@@ -257,6 +265,11 @@ class TagFollower(Node):
         candidate.header.stamp = stamp
         candidate.header.frame_id = 'handheld_preview' if self.settings['mode'] == 'handheld' else self.settings['base_frame']
         candidate.twist = twist(command)
+        guarded = VelocityCandidate()
+        guarded.header = candidate.header
+        guarded.twist = candidate.twist
+        guarded.tracking_valid = self.reason in ('following', 'aligning', 'holding_distance')
+        self.guard_pub.publish(guarded)
         self.candidate_pub.publish(candidate)
         self.preview_pub.publish(candidate.twist)
         raw_forward, raw_left = self.raw_position or (None, None)
@@ -280,6 +293,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        node.guard_pub.publish(VelocityCandidate())
         node.candidate_pub.publish(TwistStamped())
         node.preview_pub.publish(Twist())
         node.destroy_node()

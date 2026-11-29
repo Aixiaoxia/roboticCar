@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>bunker_bringup</name>
+  <version>0.1.0</version>
+  <description>Launch files for Bunker hardware and RGB-D or RGB-D + LiDAR mapping.</description>
+  <maintainer email="aixiaoxiao@users.noreply.github.com">Aixiaoxiao</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>apriltag_ros</exec_depend>
+  <exec_depend>astra_camera</exec_depend>
+  <exec_depend>bunker_base</exec_depend>
+  <exec_depend>bunker_tag_follower</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

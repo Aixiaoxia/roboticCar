@@ -84,12 +84,12 @@ class VelocityGuard:
         self.output = Command()
         self.last_tick = None
 
-    def receive(self, command, stamp, monotonic_now):
+    def receive(self, command, stamp, monotonic_now, *, tracking_valid=None):
         if not all(isfinite(v) for v in (command.linear, command.angular, stamp)):
             self.sample = None
             self.enabled = False
             return
-        self.sample = (command, stamp, monotonic_now)
+        self.sample = (command, stamp, monotonic_now, tracking_valid)
 
     def path_clear(self, clear, monotonic_now):
         self.clearance = (clear, monotonic_now)
@@ -97,7 +97,7 @@ class VelocityGuard:
     def readiness(self, ros_now, monotonic_now):
         if self.sample is None:
             return 'no_command'
-        _, stamp, received = self.sample
+        _, stamp, received, _ = self.sample
         if not (-0.05 <= ros_now - stamp <= self.timeout):
             return 'stale_command_stamp'
         if not (0 <= monotonic_now - received <= self.timeout):
@@ -124,14 +124,21 @@ class VelocityGuard:
                 self.enabled = False
             self.output = Command()
             return self.output, reason or 'disabled'
-        desired = self.sample[0]
+        desired, _, _, tracking_valid = self.sample
+        if tracking_valid is False:
+            self.output = Command()
+            return self.output, 'enabled'
         linear = max(0.0, min(self.max_linear, desired.linear))
         angular = max(-self.max_angular, min(self.max_angular, desired.angular))
-        # Brake immediately on either axis; acceleration is bounded on other changes.
+        # Legacy callers without tracking status retain immediate per-axis zero.
         def limit(current, target, accel):
-            if target == 0:
+            if tracking_valid is None and target == 0:
                 return 0.0
-            return current + max(-accel*dt, min(accel*dt, target-current))
+            delta = target - current
+            step = accel * dt
+            if abs(delta) <= step:
+                return target
+            return current + max(-step, min(step, delta))
         self.output = Command(limit(self.output.linear, linear, self.linear_accel),
                               limit(self.output.angular, angular, self.angular_accel))
         return self.output, 'enabled'

@@ -76,7 +76,9 @@ def main():
         while time.monotonic() < ready and (not states or pub.get_subscription_count() == 0):
             spin(.05)
         # A single shared YAML limit must reach both actual ROS nodes.
-        shared = yaml.safe_load(config.read_text())['/**']['ros__parameters']
+        parameters = yaml.safe_load(config.read_text())
+        shared = parameters['/**']['ros__parameters']
+        tracking = parameters['tag_follower']['ros__parameters']
         for name in ('tag_follower', 'follow_velocity_guard'):
             params = node.create_client(GetParameters, '/' + name + '/get_parameters')
             assert params.wait_for_service(timeout_sec=3), name
@@ -95,7 +97,8 @@ def main():
         feed(visible=False, seconds=.3)
         preview.clear()
         feed(seconds=.001)  # Exactly one fresh detection and matching transform.
-        spin(.12)
+        feed(visible=False, seconds=.08)
+        assert preview[-1].linear.x > 0, 'A missed frame interrupted fresh tracking'
         assert any(m.linear.x > 0 for m in preview), 'One valid frame did not produce preview motion'
         state = json.loads(states[-1])
         assert state['kf_enabled'] and state['acquired_frames'] == 1
@@ -108,10 +111,10 @@ def main():
         assert preview[-1].linear.x == 0 and preview[-1].angular.z > 0, 'Left sign/turn-only failed'
         feed(x=1.)
         assert preview[-1].linear.x == 0 and preview[-1].angular.z < 0, 'Right sign/turn-only failed'
-        feed(z=.5)
+        feed(z=tracking['desired_distance'])
         assert preview[-1].linear.x == preview[-1].angular.z == 0, 'Distance hold failed'
         feed(z=2., seconds=.4)
-        feed(z=.2, seconds=.001)
+        feed(z=tracking['minimum_distance'] * 0.5, seconds=.001)
         spin(.08)
         assert preview[-1].linear.x == preview[-1].angular.z == 0, 'KF delayed raw close-distance braking'
         feed(visible=False)
@@ -127,6 +130,10 @@ def main():
         assert future.done() and future.result().success, 'Preview arm failed'
         feed(seconds=.3)
         assert guarded[-1].linear.x > 0, 'Guarded preview did not accelerate'
+        feed(visible=False, seconds=.35)
+        assert guarded[-1].linear.x == guarded[-1].angular.z == 0, 'Expired observation failed to brake'
+        feed(seconds=.3)
+        assert guarded[-1].linear.x > 0, 'Fresh observations did not restore tracking'
         # Abrupt follower death: no cooperative shutdown/zero command allowed.
         os.killpg(processes[0].pid, signal.SIGKILL)
         processes[0].wait(timeout=3)

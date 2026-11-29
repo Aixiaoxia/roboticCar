@@ -4,7 +4,8 @@ import time
 import rclpy
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
-from geometry_msgs.msg import Twist, TwistStamped
+from geometry_msgs.msg import Twist
+from bunker_follow_msgs.msg import VelocityCandidate
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool
 
@@ -33,7 +34,7 @@ class GuardNode(Node):
         self.output_topic = '/cmd_vel' if p['hardware'] else '/follow/cmd_vel_guarded_preview'
         self.output_pub = self.create_publisher(Twist, self.output_topic, 1)
         self.status_pub = self.create_publisher(String, '/follow/guard_state', 1)
-        self.command_sub = self.create_subscription(TwistStamped, '/follow/candidate', self.on_command, 1)
+        self.command_sub = self.create_subscription(VelocityCandidate, '/follow/guard_candidate', self.on_command, 1)
         self.clearance_sub = self.create_subscription(Bool, '/follow/path_clear',
             lambda msg: self.guard.path_clear(msg.data, time.monotonic()), 1)
         self.service = self.create_service(SetBool, '/follow/enable', self.on_enable)
@@ -51,7 +52,8 @@ class GuardNode(Node):
             self.guard.sample = None
             return
         c = Command(msg.twist.linear.x, msg.twist.angular.z)
-        self.guard.receive(c, msg.header.stamp.sec+msg.header.stamp.nanosec/1e9, time.monotonic())
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec / 1e9
+        self.guard.receive(c, stamp, time.monotonic(), tracking_valid=msg.tracking_valid)
 
     def on_enable(self, request, response):
         response.success, response.message = self.guard.arm(request.data, self.now(), time.monotonic())

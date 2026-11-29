@@ -64,6 +64,25 @@ def test_acceleration_limit_and_immediate_braking():
     assert guard.tick(10.11, 20.11)[0] == Command()
 
 
+def test_tracking_velocity_transitions_through_zero_and_protection_brakes():
+    guard = VelocityGuard(max_linear=0.5, max_angular=0.5,
+                          linear_accel=0.5, angular_accel=1.0)
+    guard.receive(Command(0.2, 0.2), 10, 20, tracking_valid=True)
+    assert guard.arm(True, 10, 20)[0]
+    for elapsed in (0.05, 0.10):
+        speed, _ = guard.tick(10 + elapsed, 20 + elapsed)
+        assert speed.linear == pytest.approx(0.5 * elapsed)
+        assert speed.angular == pytest.approx(elapsed)
+
+    guard.receive(Command(0.0, -0.2), 10.1, 20.1, tracking_valid=True)
+    speed, _ = guard.tick(10.15, 20.15)
+    assert speed.linear == pytest.approx(0.025)
+    assert speed.angular == pytest.approx(0.05)
+
+    guard.receive(Command(0.2, 0.2), 10.15, 20.15, tracking_valid=False)
+    assert guard.tick(10.16, 20.16)[0] == Command()
+
+
 def test_watchdog_stops_with_frozen_ros_clock_and_disarms():
     guard = ready_guard()
     guard.arm(True, 10, 20)

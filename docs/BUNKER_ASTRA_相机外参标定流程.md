@@ -17,93 +17,24 @@ odom_T_base × base_T_camera × camera_T_tag = odom_T_tag
 
 准备固定且平整的 Tag 板，量出 Tag **黑色外框**边长（米）。板不能晃动；相机安装不能松动。采集时遥控器和急停应可用，操作者应能立即停车。采集器不会发送运动指令。
 
-## 2. 编译采集器和求解器
+## 2. 一条命令启动标定采集
 
-在工作空间终端执行：
+本机新开的 Bash 终端会加载 AGX 工作区。首次构建或安装后可执行 `./scripts/build_humble.sh --packages-select bunker_tag_follower bunker_bringup`，然后新开终端。底盘、相机、AprilTag 和采集器使用同一个 ROS domain。
 
-```bash
-cd ~/agx_ws
-source /opt/ros/humble/setup.bash
-colcon build --packages-select bunker_tag_follower
-source ~/agx_ws/setup_humble.bash
-```
-
-每个后续终端都执行 `source ~/agx_ws/setup_humble.bash`。底盘、相机、AprilTag 和采集器必须处于**同一个 ROS domain**。不要把实车节点和另一个 ROS domain 中的仿真节点混在一起。
-
-## 3. 启动底盘
-
-先检查 CAN：
+先用 `ip -details link show can0` 确认 CAN 已是 UP，且波特率与底盘一致。如果本机还未启用使用 500000 bit/s 的 `can0`，执行 `sudo ip link set can0 up type can bitrate 500000`。
 
 ```bash
-ip -details link show can0
+ros2 launch bunker_bringup bunker_extrinsic_calibration.launch.py tag_size:=0.15 \
+  output:="$HOME/agx_ws/camera_extrinsic_run1.jsonl"
 ```
 
-若 `can0` 已经是 UP 且 bitrate 为 `500000`，无需重复配置；否则按本机 CAN 适配器配置：
+这一条命令启动底盘、Astra、相机安装 TF、AprilTag 0 检测和采集窗口。这里的 `0.15` 仅适用于黑色外框实测为 15 cm 的 Tag。Bunker Mini 加 `is_bunker_mini:=true`；CAN 口不同可用 `port_name:=实际接口` 指定。
 
-```bash
-sudo ip link set can0 up type can bitrate 500000
-```
+如果硬件 launch **已在默认轮速模式运行**，加 `start_hardware:=false` 复用现有底盘、相机和 TF。单独启动的 AprilTag 检测器需要先停掉，避免重复发布检测。采集器要求里程计、彩色图像和 Tag 检测话题各只有一个发布者，避免混入不同底盘实例的位姿。可以省略 `output`，launch 会在工作区生成带时间戳的 JSONL，实际路径见采集器日志。指定已有文件时，采集器会追加数据。
 
-普通 Bunker：
+需要排查时，另一个终端可分别运行 `ros2 topic hz /odom` 和 `ros2 run tf2_ros tf2_echo odom base_link`。静止时它们也应持续收到消息。彩色图像默认是 `/camera/color/image_raw`，目标检测话题是 `/apriltag/detections`。
 
-```bash
-source ~/agx_ws/setup_humble.bash
-~/agx_ws/scripts/start_bunker.sh port_name:=can0
-```
-
-Bunker Mini 才添加 `is_bunker_mini:=true`：
-
-```bash
-source ~/agx_ws/setup_humble.bash
-~/agx_ws/scripts/start_bunker.sh port_name:=can0 is_bunker_mini:=true
-```
-
-另开终端检查底盘里程计和 TF：
-
-```bash
-source ~/agx_ws/setup_humble.bash
-ros2 topic hz /odom
-ros2 run tf2_ros tf2_echo odom base_link
-```
-
-`/odom` 应持续发布，TF 应持续显示。若 `odom`、`base_link` 名称和实际配置不同，采集器需要使用对应 frame 参数。不要用伪造的静态 `odom → base_link` 代替里程计。
-
-## 4. 启动 Astra 和 AprilTag
-
-新终端启动 Astra Pro：
-
-```bash
-source ~/agx_ws/setup_humble.bash
-ros2 launch astra_camera astra_pro.launch.xml
-```
-
-另开终端启动 Tag 36h11 检测。例子中的 `0.15` 仅适用于黑色外框实测为 15 cm 的 Tag：
-
-```bash
-source ~/agx_ws/setup_humble.bash
-~/agx_ws/scripts/start_apriltag.sh 0.15
-```
-
-相机彩色图像默认是 `/camera/color/image_raw`，检测话题是 `/apriltag/detections`，目标 ID 为 0。检查话题：
-
-```bash
-source ~/agx_ws/setup_humble.bash
-ros2 topic hz /camera/color/image_raw
-ros2 topic echo /apriltag/detections
-```
-
-在 Tag 进入视野后，检测消息中应能看到 ID 0。Tag 尺寸填写错误会直接影响 PnP 距离和最终外参。
-
-## 5. 采集数据
-
-另开终端启动采集器。输出文件建议使用新名字，避免把以前的采集追加进来；`tag_size` 必须和 AprilTag 启动参数一致：
-
-```bash
-source ~/agx_ws/setup_humble.bash
-ros2 run bunker_tag_follower record_extrinsic --ros-args \
-  -p tag_size:=0.15 \
-  -p output:=~/agx_ws/camera_extrinsic_run1.jsonl
-```
+## 3. 采集数据
 
 采集窗口中，绿色多边形表示 Tag 0 已检测。小车移动到一个位置后先**停稳**，确认 Tag 框可见，再点一下图像窗口使其获得键盘焦点并按 Enter。成功时终端和画面会显示 `已记录第 N 组`；未记录时会显示原因。按 `q` 或 Esc 退出。
 
@@ -117,7 +48,7 @@ ros2 run bunker_tag_follower record_extrinsic --ros-args \
 
 采集器在 TF 查找时使用独立监听线程。若仍反复报告时间差超过 0.25 秒，不要放大门限强行采集；检查各节点是否在同一 ROS domain、系统时间是否一致，以及 `/odom` 和 `/tf` 时间戳是否持续更新。
 
-## 6. 离线求解
+## 4. 离线求解
 
 退出采集器后，在工作空间终端运行求解器：
 
@@ -138,9 +69,9 @@ ros2 run bunker_tag_follower solve_extrinsic \
 
 若有效样本不足，先按提示补采。求解器会拒绝最大平移范围小于 0.25 m 或总转角小于 20° 的数据。若残差较大或优化器未收敛，不要直接把结果写入 TF；先检查 Tag 实测尺寸、相机内参、标定板固定情况、里程计漂移，并补采包含多方向移动和转向的数据。
 
-## 7. 应用和复核外参
+## 5. 应用和复核外参
 
-结果 JSON 中的 `base_T_camera_link.translation_m` 和 `rpy_rad` 是写入静态 TF 的平移（米）和 RPY（弧度）。替换 [start_bunker_camera_tf.sh](../scripts/start_bunker_camera_tf.sh) 中的初始值，然后重启静态 TF 发布器。不要同时保留旧值和新值两个 `base_link → camera_link` 发布者。
+结果 JSON 中的 `base_T_camera_link.translation_m` 和 `rpy_rad` 是写入静态 TF 的平移（米）和 RPY（弧度）。用 `bunker_hardware.launch.py` 的 `camera_x`、`camera_y`、`camera_z`、`camera_roll`、`camera_pitch`、`camera_yaw` 参数传入复核过的数值，然后重启硬件 launch。不要同时保留旧值和新值两个 `base_link → camera_link` 发布者。
 
 用以下命令复核最终变换：
 
@@ -152,7 +83,7 @@ ros2 run tf2_ros tf2_echo base_link camera_color_optical_frame
 
 再把标定板放到未参与求解的位置和距离验证相机测得的 Tag 位姿。该方法依赖轮速里程计；底盘打滑、轮径误差、Tag 尺寸误差、内参误差或相机支架松动都会影响精度。标定完成后用 RTAB-Map 建图复核，但不能只凭地图视觉效果代替独立验证。
 
-## 8. 常见提示
+## 6. 常见提示
 
 | 提示 | 含义和处理 |
 |---|---|
