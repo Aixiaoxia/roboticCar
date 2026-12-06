@@ -98,10 +98,9 @@ def launch_stack(context):
         rtabmap_viz = 'true' if scene == 'house' else 'false'
     rviz = LaunchConfiguration('rviz').perform(context)
     system_schemas = Path('/usr/share/glib-2.0/schemas')
-    if rviz == 'true' and (system_schemas / 'gschemas.compiled').is_file():
-        # RViz links against the system GTK stack even from a Snap terminal.
-        actions.append(SetEnvironmentVariable('GSETTINGS_SCHEMA_DIR', str(system_schemas)))
     if scene == 'house':
+        if rviz == 'true' and (system_schemas / 'gschemas.compiled').is_file():
+            actions.append(SetEnvironmentVariable('GSETTINGS_SCHEMA_DIR', str(system_schemas)))
         actions.append(include(
             'rtabmap_demos', 'bunker/bunker_house_rgbd.launch.py',
             database_path=str(database), localization=localization,
@@ -163,9 +162,26 @@ def launch_stack(context):
         ),
     )
     if rviz == 'true':
+        config_name = 'bunker_nav2.rviz' if mode == 'nav' else 'bunker_rtabmap.rviz'
+        rviz_config = WORKSPACE / 'config' / config_name
+        # Keep the ROS library paths while preventing Snap's GTK/Qt modules from loading.
+        rviz_env = dict(os.environ)
+        for name in (
+            'GIO_MODULE_DIR', 'GIO_EXTRA_MODULES', 'GTK_PATH', 'GTK_MODULES',
+            'GTK_EXE_PREFIX', 'GTK_IM_MODULE_FILE', 'GTK_IM_MODULE',
+            'QT_IM_MODULE', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'LD_PRELOAD',
+        ):
+            rviz_env.pop(name, None)
+        rviz_env['LD_LIBRARY_PATH'] = os.pathsep.join(
+            path for path in rviz_env.get('LD_LIBRARY_PATH', '').split(os.pathsep)
+            if path and not path.startswith('/snap/')
+        )
+        if (system_schemas / 'gschemas.compiled').is_file():
+            rviz_env['GSETTINGS_SCHEMA_DIR'] = str(system_schemas)
         actions.append(Node(
-            package='rviz2', executable='rviz2', output='screen',
-            arguments=['-d', str(WORKSPACE / 'config' / 'bunker_rtabmap.rviz')],
+            package='rviz2', executable='rviz2', output='own_log',
+            arguments=['-d', str(rviz_config)], env=rviz_env,
+            remappings=[('/scan', LaunchConfiguration('scan_topic'))] if mode == 'nav' else [],
         ))
     return actions
 
