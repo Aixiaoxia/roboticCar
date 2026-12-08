@@ -54,6 +54,17 @@ def test_disabled_until_explicit_arm():
     assert guard.tick(10, 20)[0] == Command()
 
 
+def test_command_stamp_timeout_is_independent_of_heartbeats():
+    guard = VelocityGuard(timeout=0.3, command_stamp_timeout=1.0, require_clearance=True)
+    guard.receive(Command(), 10, 20)
+    guard.path_clear(True, 20)
+    assert guard.readiness(10.8, 20.1) is None
+    assert guard.readiness(11.1, 20.1) == 'stale_command_stamp'
+    assert guard.readiness(10.8, 20.4) == 'command_watchdog'
+    guard.receive(Command(), 10, 20.4)
+    assert guard.readiness(10.8, 20.4) == 'path_not_confirmed_clear'
+
+
 def test_acceleration_limit_and_immediate_braking():
     guard = ready_guard()
     assert guard.arm(True, 10, 20)[0]
@@ -170,3 +181,39 @@ def test_cascade_uses_bunker_feedback_and_resets_when_it_expires():
     assert controller.step(0.7, 0.0, 'following', 0.05, 0.05) == (
         Command(), Command(), 'waiting_for_speed_feedback')
     assert controller.step(0.7, 0.0, 'following', 0.05, 0.05, Command())[0] == first
+
+
+def test_cascade_pd_damps_approach_and_alignment_with_bounded_derivative():
+    limits = FollowConfig(max_linear=0.5, max_angular=0.5)
+    config = PIConfig(controller_mode='cascade_pd', pd_distance_kd=0.04)
+    controller = FollowPI(limits, config)
+    rates = Command(-2.0, -1.0)
+    _, first, _ = controller.step(1.5, 0.3, 'following', .05, .05, Command(), rates=rates)
+    assert controller.derivative == Command()
+    command, damped, _ = controller.step(1.5, 0.3, 'following', .05, .05, Command(), rates=rates)
+    assert controller.derivative == Command(-0.06, -0.12)
+    assert damped.linear == pytest.approx(first.linear - 0.06)
+    assert damped.angular == pytest.approx(first.angular - 0.12)
+    assert command != damped
+    _, aligned, _ = controller.step(1.5, 1.0, 'aligning', .05, .05, Command(), rates=rates)
+    assert aligned.linear == controller.derivative.linear == 0.0
+    assert controller.step(1.5, 0.3, 'following', .05, .05, rates=rates)[2] == (
+        'waiting_for_speed_feedback')
+    assert controller.step(1.5, 0.3, 'following', .05, .05, Command(), rates=rates)[1] == first
+
+
+def test_cascade_pid_applies_outer_integral_and_inner_measured_derivative():
+    limits = FollowConfig(max_linear=1.0, max_angular=0.5)
+    controller = FollowPI(limits, PIConfig(
+        controller_mode='cascade_pid', linear_speed_kd=0.02, angular_speed_kd=0.04))
+    acceleration = Command(0.5, 0.25)
+    command, reference, _ = controller.step(
+        1.5, 0.3, 'following', 0.05, 0.05, Command(), acceleration=acceleration)
+    distance_error = math.hypot(1.5, 0.3) - limits.desired_distance - limits.distance_deadband
+    angle = math.atan2(0.3, 1.5)
+    assert reference.linear == pytest.approx((0.26 + 0.12 * 0.05) * distance_error)
+    assert reference.angular == pytest.approx((0.65 + 0.02 * 0.05) * angle)
+    assert command.linear == pytest.approx((0.5 + 3.0 * 0.05) * reference.linear - 0.01)
+    assert command.angular == pytest.approx((0.4 + 4.0 * 0.05) * reference.angular - 0.01)
+    assert controller.step(1.5, 0.3, 'following', 0.05, 0.05)[0] == Command()
+    assert controller.speed_derivative == Command()

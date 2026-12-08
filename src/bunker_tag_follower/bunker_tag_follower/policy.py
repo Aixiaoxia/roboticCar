@@ -70,11 +70,16 @@ def optical_to_planar(x, y, z):
 class VelocityGuard:
     """Manual enable, dual-clock expiry, limits and independent heartbeat watchdog."""
     def __init__(self, timeout=0.3, max_linear=0.05, max_angular=0.1,
-                 linear_accel=0.03, angular_accel=0.2, require_clearance=False):
+                 linear_accel=0.03, angular_accel=0.2, require_clearance=False,
+                 *, command_stamp_timeout=None):
+        if command_stamp_timeout is None:
+            command_stamp_timeout = timeout
         if not all(isfinite(v) and v > 0 for v in (
-                timeout, max_linear, max_angular, linear_accel, angular_accel)):
+                timeout, command_stamp_timeout, max_linear, max_angular,
+                linear_accel, angular_accel)):
             raise ValueError('Guard limits must be finite and positive')
         self.timeout = timeout
+        self.command_stamp_timeout = command_stamp_timeout
         self.max_linear, self.max_angular = max_linear, max_angular
         self.linear_accel, self.angular_accel = linear_accel, angular_accel
         self.require_clearance = require_clearance
@@ -98,7 +103,7 @@ class VelocityGuard:
         if self.sample is None:
             return 'no_command'
         _, stamp, received, _ = self.sample
-        if not (-0.05 <= ros_now - stamp <= self.timeout):
+        if not (-0.05 <= ros_now - stamp <= self.command_stamp_timeout):
             return 'stale_command_stamp'
         if not (0 <= monotonic_now - received <= self.timeout):
             return 'command_watchdog'

@@ -15,6 +15,7 @@ follow_velocity_guard:
     linear_accel: 0.5          # 前进加速度限制，m/s²
     angular_accel: 0.2         # 转向角加速度限制，rad/s²
     timeout: 0.3              # 候选速度/路径心跳超时，秒
+    command_stamp_timeout: 5.0 # 候选速度所用 Tag 观测的最大年龄，秒
     base_frame: base_link      # 安装模式的车体坐标系；与下方保持一致
 
 # 3. 跟随距离、响应与 KF
@@ -27,22 +28,28 @@ tag_follower:
     maximum_distance: 10.0     # 大于此距离停止跟随，米
     linear_gain: 0.2          # 距离误差 -> 前进速度；增大响应更强
     angular_gain: 0.6         # 左右偏角 -> 转向速度；增大转向更强
-    controller_mode: cascade_pi # proportional / outer_pi / cascade_pi
-    distance_kp: 0.6
+    controller_mode: cascade_pi # proportional / outer_pi / cascade_pi / cascade_pd / cascade_pid
+    distance_kp: 0.22
     distance_ki: 0.12
     heading_kp: 2.0
     heading_ki: 0.02
-    linear_speed_kp: 0.5     # 仅 cascade_pi
+    pd_distance_kp: 0.26   # cascade_pd / cascade_pid
+    pd_distance_kd: 0.0
+    pd_heading_kp: 0.65
+    pd_heading_kd: 0.22
+    linear_speed_kp: 0.5     # cascade_pi / cascade_pd / cascade_pid
     linear_speed_ki: 3.0
-    angular_speed_kp: 0.4    # 仅 cascade_pi
+    linear_speed_kd: 0.0     # 仅 cascade_pid
+    angular_speed_kp: 0.4    # cascade_pi / cascade_pd / cascade_pid
     angular_speed_ki: 4.0
+    angular_speed_kd: 0.0    # 仅 cascade_pid
     speed_feedback_timeout: 0.2 # /bunker_status 数据有效期 (s)
     heading_deadband: 0.06    # 转向死区，弧度
     turn_only_angle: 0.25     # 偏角超过此值先转向、不前进，弧度
 
     acquire_frames: 1        # 几帧有效检测后跟随；当前首帧即可
     minimum_margin: 20.0     # AprilTag 最低 decision_margin
-    observation_timeout: 0.25 # 目标观测超时停车，秒；不靠 KF 预测延长行驶
+    observation_timeout: 5.0 # 目标观测超时停车，秒；与 command_stamp_timeout 同步
     control_rate: 20.0        # 跟随计算频率，Hz
 
     kf:

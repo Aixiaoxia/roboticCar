@@ -22,6 +22,7 @@ class GuardNode(Node):
         for name, value in defaults.items():
             self.declare_parameter(name, value)
         p = {name: self.get_parameter(name).value for name in defaults}
+        stamp_timeout = self.declare_parameter('command_stamp_timeout', p['timeout']).value
         if p['hardware'] and p['mode'] != 'mounted':
             raise ValueError('Hardware output is forbidden in handheld mode')
         self.expected_frame = 'base_link' if p['mode'] == 'mounted' else 'handheld_preview'
@@ -30,7 +31,7 @@ class GuardNode(Node):
             self.expected_frame = self.get_parameter('base_frame').value
         self.guard = VelocityGuard(**{k: p[k] for k in (
             'timeout', 'max_linear', 'max_angular', 'linear_accel', 'angular_accel')},
-            require_clearance=p['hardware'])
+            require_clearance=p['hardware'], command_stamp_timeout=stamp_timeout)
         self.output_topic = '/cmd_vel' if p['hardware'] else '/follow/cmd_vel_guarded_preview'
         self.output_pub = self.create_publisher(Twist, self.output_topic, 1)
         self.status_pub = self.create_publisher(String, '/follow/guard_state', 1)

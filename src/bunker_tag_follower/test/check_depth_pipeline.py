@@ -10,6 +10,8 @@ os.environ['ROS_DOMAIN_ID'] = '177'
 os.environ['ROS_LOCALHOST_ONLY'] = '1'
 import numpy as np
 import rclpy
+from rclpy.parameter import Parameter
+from rcl_interfaces.srv import SetParameters
 from sensor_msgs.msg import Image
 from std_msgs.msg import Bool
 
@@ -21,6 +23,7 @@ def main():
     received = []
     sub = node.create_subscription(Bool, '/follow/path_clear', lambda m: received.append(m.data), 1)
     pub = node.create_publisher(Image, '/test/depth', 1)
+    client = node.create_client(SetParameters, '/follow_depth_clearance/set_parameters')
     process = subprocess.Popen(['ros2', 'run', 'bunker_tag_follower', 'depth_clearance',
                                 '--ros-args', '-p', 'depth_topic:=/test/depth',
                                 '-p', 'check_depth_timeout:=' + ('false' if disabled else 'true')],
@@ -38,6 +41,13 @@ def main():
             msg.data = array('B', np.full((60,80), depth, dtype='<u2').tobytes())
             pub.publish(msg)
             spin(.04)
+    def set_stop_distance(distance):
+        request = SetParameters.Request()
+        request.parameters = [Parameter('stop_distance', value=distance).to_parameter_msg()]
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=2)
+        assert future.done(), 'Depth parameter service did not respond'
+        return future.result().results[0].successful
     try:
         spin(1.5)
         feed(2000)
@@ -50,6 +60,14 @@ def main():
         assert received[-1]
         spin(.4)
         assert received[-1] == disabled, 'Depth timeout switch did not take effect'
+        assert not set_stop_distance(0.0), 'Zero stop distance was accepted'
+        assert set_stop_distance(2.1), 'Valid stop distance was rejected'
+        spin(.15)
+        assert not received[-1], 'Old clear depth survived a stop distance change'
+        feed(2000)
+        assert not received[-1], 'New stop distance was not applied'
+        feed(2500)
+        assert received[-1], 'Clear depth did not recover with the new distance'
         print('PASS: clear depth, near object, invalid depth; timeout protection:', not disabled)
     finally:
         os.killpg(process.pid, signal.SIGINT)

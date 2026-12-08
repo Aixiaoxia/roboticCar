@@ -3,19 +3,22 @@ import json
 import math
 import time
 from copy import deepcopy
+from dataclasses import replace
 
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from geometry_msgs.msg import PoseStamped, Twist, TwistStamped
+from rcl_interfaces.msg import SetParametersResult
 from std_msgs.msg import String
 from apriltag_msgs.msg import AprilTagDetectionArray
 from bunker_follow_msgs.msg import VelocityCandidate
 from tf2_ros import Buffer, TransformListener, TransformException
 
 from .kalman import PlanarKalmanFilter
-from .follow_pi import FollowPI, PIConfig
+from .follow_pi import (FollowPI, KI_PARAMETERS, OUTER_PI_KP_PARAMETERS, PD_PARAMETERS,
+                        SPEED_PD_PARAMETERS, PIConfig)
 from .runtime import initialize_runtime
 from .policy import Command, FollowConfig, follow_target, optical_to_planar
 
@@ -53,17 +56,16 @@ class TagFollower(Node):
             pi_values[name] = self.get_parameter(name).value
         self.pi_config = PIConfig(**pi_values)
         self.controller = None
-        self.speed_feedback = self.guard_state = self.guard_output = None
+        self.speed_feedback = self.speed_acceleration = self.guard_state = self.guard_output = None
         self.previous_candidate = Command()
         self.last_control_time = None
         if self.pi_config.controller_mode != 'proportional':
             self.controller = FollowPI(self.config, self.pi_config)
-            if self.controller.cascade:
-                from bunker_msgs.msg import BunkerStatus
-                self.create_subscription(BunkerStatus, '/bunker_status', self.on_speed, 1)
-            if self.settings['hardware']:
-                self.create_subscription(String, '/follow/guard_state', self.on_guard, 1)
-                self.create_subscription(Twist, '/cmd_vel', self.on_guard_output, 1)
+        from bunker_msgs.msg import BunkerStatus
+        self.create_subscription(BunkerStatus, '/bunker_status', self.on_speed, 1)
+        if self.settings['hardware']:
+            self.create_subscription(String, '/follow/guard_state', self.on_guard, 1)
+            self.create_subscription(Twist, '/cmd_vel', self.on_guard_output, 1)
         for name, value in {'kf.enabled': True, 'kf.position_std': .04,
                             'kf.acceleration_std': 2., 'kf.initial_velocity_std': 1.}.items():
             self.declare_parameter(name, value)
@@ -92,8 +94,30 @@ class TagFollower(Node):
         self.target_pub = self.create_publisher(PoseStamped, '/follow/target', 1)
         self.filtered_target_pub = self.create_publisher(PoseStamped, '/follow/filtered_target', 1)
         self.state_pub = self.create_publisher(String, '/follow/state', 1)
+        self.add_on_set_parameters_callback(self.update_control_parameters)
         self.timer = self.create_timer(1.0/self.settings['control_rate'], self.tick)
         self.get_logger().info('Mode: %s; output is preview only' % self.settings['mode'])
+
+    def update_control_parameters(self, parameters):
+        editable = ('controller_mode', *OUTER_PI_KP_PARAMETERS, *PD_PARAMETERS,
+                    *KI_PARAMETERS, *SPEED_PD_PARAMETERS)
+        changes = {p.name: p.value for p in parameters if p.name in editable}
+        if not changes:
+            return SetParametersResult(successful=True)
+        if self.settings['hardware'] and (
+                self.guard_state is None or self.guard_state[0] == 'enabled'
+                or time.monotonic() - self.guard_state[1] > 0.2):
+            return SetParametersResult(successful=False, reason='请先禁用跟随并确认保护节点在线')
+        try:
+            config = replace(self.pi_config, **changes)
+        except (TypeError, ValueError) as error:
+            return SetParametersResult(successful=False, reason=str(error))
+        self.pi_config = config
+        self.controller = (None if config.controller_mode == 'proportional'
+                           else FollowPI(self.config, config))
+        self.previous_candidate = Command()
+        self.last_control_time = self.speed_acceleration = None
+        return SetParametersResult(successful=True)
 
     def reset_target(self, reason):
         self.pending = self.observation = None
@@ -107,10 +131,25 @@ class TagFollower(Node):
     def on_speed(self, msg):
         speed = Command(msg.linear_velocity, msg.angular_velocity)
         if not all(math.isfinite(value) for value in (speed.linear, speed.angular)):
-            self.speed_feedback = None
+            self.speed_feedback = self.speed_acceleration = None
             return
         stamp = Time.from_msg(msg.header.stamp).nanoseconds
-        self.speed_feedback = (speed, stamp, time.monotonic())
+        previous = self.speed_feedback
+        received = time.monotonic()
+        self.speed_feedback = (speed, stamp, received)
+        if previous is not None and self.controller and self.controller.pid:
+            last_speed, last_stamp, last_received = previous
+            dt = (stamp - last_stamp) / 1e9
+            timeout = self.pi_config.speed_feedback_timeout
+            if 0.001 <= dt <= timeout and received - last_received <= timeout:
+                # First-order low-pass filter on the acceleration estimate (100 ms).
+                filtered = self.speed_acceleration or Command()
+                retention = 0.1 / (0.1 + dt)
+                self.speed_acceleration = Command(
+                    retention * filtered.linear + (speed.linear - last_speed.linear) / (0.1 + dt),
+                    retention * filtered.angular + (speed.angular - last_speed.angular) / (0.1 + dt))
+                return
+        self.speed_acceleration = None
 
     def measured_speed(self, ros_now, steady_now):
         if self.speed_feedback is not None:
@@ -122,7 +161,7 @@ class TagFollower(Node):
 
     def on_guard(self, msg):
         self.guard_state = (msg.data, time.monotonic())
-        if msg.data != 'enabled':
+        if self.controller and msg.data != 'enabled':
             self.controller.reset()
 
     def on_guard_output(self, msg):
@@ -256,8 +295,16 @@ class TagFollower(Node):
         if self.controller:
             linear_dt, angular_dt = self.integration_periods(now.nanoseconds, steady_now)
             measured = self.measured_speed(now.nanoseconds, steady_now)
+            rates = None
+            if self.controller.pd and self.relative_velocity is not None and forward is not None:
+                radius = math.hypot(forward, left)
+                if radius > 0:
+                    vx, vy = self.relative_velocity
+                    rates = Command((forward * vx + left * vy) / radius,
+                                    (forward * vy - left * vx) / radius**2)
             command, reference, self.reason = self.controller.step(
-                *control_position, self.reason, linear_dt, angular_dt, measured)
+                *control_position, self.reason, linear_dt, angular_dt, measured, rates=rates,
+                acceleration=self.speed_acceleration if measured is not None else None)
             self.previous_candidate = command
         else:
             reference = command
@@ -274,12 +321,24 @@ class TagFollower(Node):
         self.preview_pub.publish(candidate.twist)
         raw_forward, raw_left = self.raw_position or (None, None)
         vf, vl = self.relative_velocity or (None, None)
+        derivative = self.controller.derivative if self.controller else Command()
+        speed_d = self.controller.speed_derivative if self.controller else Command()
         state = dict(mode=self.settings['mode'], kf_enabled=self.kf_enabled,
                      raw_forward_m=raw_forward, raw_left_m=raw_left,
                      relative_forward_velocity_mps=vf, relative_left_velocity_mps=vl,
                      centered_forward_mount=self.settings['centered_forward_mount'], state=self.reason,
                      forward_m=forward, left_m=left, acquired_frames=self.stable_count,
                      controller_mode=self.pi_config.controller_mode,
+                     outer_pi_kp_parameters={name: getattr(self.pi_config, name)
+                                             for name in OUTER_PI_KP_PARAMETERS},
+                     pd_parameters={name: getattr(self.pi_config, name) for name in PD_PARAMETERS},
+                     ki_parameters={name: getattr(self.pi_config, name) for name in KI_PARAMETERS},
+                     speed_pd_parameters={name: getattr(self.pi_config, name)
+                                          for name in SPEED_PD_PARAMETERS},
+                     linear_speed_d_term_mps=speed_d.linear,
+                     angular_speed_d_term_rps=speed_d.angular,
+                     pd_distance_term_mps=derivative.linear,
+                     pd_heading_term_rps=derivative.angular,
                      reference_linear_mps=reference.linear, reference_angular_rps=reference.angular,
                      linear_mps=command.linear, angular_rps=command.angular)
         self.state_pub.publish(String(data=json.dumps(state, allow_nan=False)))

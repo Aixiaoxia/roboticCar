@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Guide the 36 follow trials and record a ROS bag plus operator event times."""
+"""Guide the 27 follow trials and record a ROS bag plus operator event times."""
 
 import argparse
 import csv
-from math import isfinite
+from math import hypot, isfinite, radians, tan
 import os
 from datetime import datetime
 import json
@@ -21,22 +21,26 @@ TOPICS = (
     '/follow/depth_state', '/follow/path_clear',
 )
 CONDITIONS = (
-    ('S1_2m', 2.0, 0, 'Tag 正前方静止', ()),
+    ('S1_2p4m', 2.4, 0, 'Tag 正前方静止', ()),
     ('S1_3m', 3.0, 0, 'Tag 正前方静止', ()),
-    ('S2_L', 2.0, 10, 'Tag 左偏 10° 静止', ()),
-    ('S2_R', 2.0, -10, 'Tag 右偏 10° 静止', ()),
-    ('S3_L', 2.0, 20, 'Tag 左偏 20° 静止', ()),
-    ('S3_R', 2.0, -20, 'Tag 右偏 20° 静止', ()),
-    ('M1', 2.0, 0, '用 5 秒直线远离 0.5 m', ('Tag 到终点',)),
-    ('M2_L', 2.0, 0, '从中线用 10 秒左移 1 m', ('Tag 到终点',)),
-    ('M2_R', 2.0, 0, '从中线用 10 秒右移 1 m', ('Tag 到终点',)),
-    ('M3', 2.0, 0, '5 秒远离 0.25 m，停 2 秒，再用 5 秒远离 0.25 m',
-     ('Tag 中途停止', 'Tag 再次起步', 'Tag 到终点')),
-    ('M4_L', 2.0, 0, '5 秒左移 0.5 m，5 秒返回中线',
-     ('Tag 开始回中线', 'Tag 回到中线')),
-    ('M4_R', 2.0, 0, '5 秒右移 0.5 m，5 秒返回中线',
-     ('Tag 开始回中线', 'Tag 回到中线')),
+    ('S2_L', 2.4, 10, 'Tag 左偏 10° 静止', ()),
+    ('S2_R', 2.4, -10, 'Tag 右偏 10° 静止', ()),
+    ('S3_L', 2.4, 20, 'Tag 左偏 20° 静止', ()),
+    ('S3_R', 2.4, -20, 'Tag 右偏 20° 静止', ()),
+    ('M1', 2.4, 0, '以 1.5 m/s 直线远离 0.75 m（约 0.50 秒）', ('Tag 到终点',)),
+    ('M2_L', 2.4, 0, '以 1.5 m/s 从中线左移 1.50 m（约 1 秒）', ('Tag 到终点',)),
+    ('M2_R', 2.4, 0, '以 1.5 m/s 从中线右移 1.50 m（约 1 秒）', ('Tag 到终点',)),
 )
+
+
+def placement(forward, angle):
+    left = forward * tan(radians(angle))
+    if not angle:
+        return forward, left, f'起始 {forward:.2f} m / 0°'
+    side = '左' if left > 0 else '右'
+    return hypot(forward, left), left, (
+        f'沿中心线前方 {forward:.2f} m，再向{side}横移 {abs(left):.3f} m / {angle:+d}°'
+    )
 
 
 def trial_plan():
@@ -114,7 +118,7 @@ def open_window(ros2, session, plan, selected):
             self.accept_button = QPushButton('接受并选择下一项')
             form = QFormLayout()
             form.addRow('工况', self.trial)
-            form.addRow('实测距离 (m)', self.distance)
+            form.addRow('实测平面直线距离 (m)', self.distance)
             form.addRow('实测偏角 (°)', self.angle)
             form.addRow('备注', self.notes)
             buttons = QHBoxLayout()
@@ -156,10 +160,11 @@ def open_window(ros2, session, plan, selected):
             self.accept_button.setEnabled(idle and self.result is not None)
 
         def select_trial(self):
-            distance, angle, route, markers = plan[self.trial.currentText()]
+            forward, angle, route, _ = plan[self.trial.currentText()]
+            distance, _, instructions = placement(forward, angle)
             self.distance.setValue(distance)
             self.angle.setValue(angle)
-            self.route.setText(f'起始 {distance:.2f} m / {angle:+d}° · {route}')
+            self.route.setText(f'{instructions} · {route}')
             self.markers = []
             self.update_buttons()
 
@@ -170,11 +175,13 @@ def open_window(ros2, session, plan, selected):
                 self.status.setText('请先在控制面板禁用跟随，并确认保护状态为 disabled。')
                 return
             name = self.trial.currentText()
-            distance, angle, route, markers = plan[name]
+            forward, angle, route, markers = plan[name]
+            distance, left, _ = placement(forward, angle)
             self.directory = session / f'{name}_{datetime.now():%H%M%S_%f}'
             self.directory.mkdir()
             self.result = {
                 'trial': name, 'planned_distance_m': distance, 'planned_angle_deg': angle,
+                'planned_forward_m': forward, 'planned_left_m': left,
                 'measured_distance_m': self.distance.value(),
                 'measured_angle_deg': self.angle.value(), 'route': route,
                 'events': [], 'review': 'pending',
@@ -182,6 +189,8 @@ def open_window(ros2, session, plan, selected):
             self.start_clock = time.monotonic()
             self.markers = ['开始口令', *markers]
             self.armed = False
+            self.stale_target_pause = False
+            self.last_follow_state = None
             self.stop_future = None
             self.samples = []
             self.csv_file = (self.directory / 'velocity.csv').open('w', newline='')
@@ -235,11 +244,20 @@ def open_window(ros2, session, plan, selected):
             if self.phase not in ('starting', 'recording'):
                 return
             if state == 'enabled':
-                if self.phase == 'starting':
-                    self.finish('enabled_before_recorder_ready')
-                elif not self.armed:
+                if not self.armed or self.stale_target_pause:
                     self.armed = True
+                    self.stale_target_pause = False
                     self.mark('guard_enabled')
+                    if self.phase == 'starting':
+                        self.mark('enabled_before_recorder_ready')
+                        self.status.setText('跟随已使能，正在准备录包。rosbag 可能缺少起步片段。')
+            elif state == 'stale_command_stamp':
+                if not self.stale_target_pause:
+                    self.stale_target_pause = True
+                    self.mark('guard: stale_command_stamp')
+                    self.status.setText('目标观测已过期，录制继续。恢复识别后可重新使能。')
+            elif state == 'disabled' and self.stale_target_pause:
+                return
             elif state != 'disabled' or self.armed:
                 self.finish(f'guard: {state}')
 
@@ -251,12 +269,20 @@ def open_window(ros2, session, plan, selected):
             angular = state.get('reference_angular_rps')
             if isinstance(linear, (int, float)) and isinstance(angular, (int, float)):
                 self.sample('reference', linear, angular)
-            if self.phase == 'recording' and self.armed and state['state'] in (
-                'too_close', 'target_missing_or_rejected', 'observation_timeout',
-                'target_timeout', 'waiting_for_speed_feedback', 'out_of_range',
+            previous_state = self.last_follow_state
+            follow_state = state['state']
+            self.last_follow_state = follow_state
+            if self.phase == 'stopping' or not self.armed:
+                return
+            if follow_state in ('target_missing_or_rejected', 'observation_timeout', 'target_timeout'):
+                if follow_state != previous_state:
+                    self.mark(f'follow: {follow_state}')
+                    self.status.setText('有效目标观测中断，录制继续。')
+            elif self.phase == 'recording' and follow_state in (
+                'too_close', 'waiting_for_speed_feedback', 'out_of_range',
                 'invalid_or_behind', 'invalid_position', 'invalid_filter_measurement',
             ):
-                self.finish(f'follow: {state["state"]}')
+                self.finish(f'follow: {follow_state}')
 
         def finish(self, reason):
             if self.phase in ('stopping', 'finalizing') or self.result is None:
@@ -285,8 +311,13 @@ def open_window(ros2, session, plan, selected):
                         f"Subscribed to topic '{topic}'" in output for topic in TOPICS):
                     self.phase = 'recording'
                     self.mark('recorder_ready')
-                    self.status.setText('录制中。移动工况先静止 2 秒，再用开始口令标记，'
-                                        '同时在控制面板使能跟随。')
+                    if self.stale_target_pause:
+                        self.status.setText('录制中。目标观测已过期，恢复识别后可重新使能。')
+                    elif self.armed:
+                        self.status.setText('录制中。跟随已提前使能，rosbag 可能缺少起步片段。')
+                    else:
+                        self.status.setText('录制中。移动工况先静止 2 秒，再用开始口令标记，'
+                                            '同时在控制面板使能跟随。')
                     self.update_buttons()
             elif self.phase == 'recording':
                 if self.process.poll() is not None:
@@ -397,8 +428,9 @@ def main():
     parser.add_argument('--output', type=Path, default=Path.home() / '.ros/follow_experiments')
     args = parser.parse_args()
     if args.list:
-        for name, (distance, angle, route, _) in plan.items():
-            print(f'{name:10s}  {distance:.2f} m  {angle:+3d}°  {route}')
+        for name, (forward, angle, route, _) in plan.items():
+            _, _, instructions = placement(forward, angle)
+            print(f'{name:10s}  {instructions} · {route}')
         return
     ros2 = shutil.which('ros2')
     if ros2 is None:

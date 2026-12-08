@@ -24,6 +24,9 @@ from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
 
 def main():
     config = Path(__file__).resolve().parents[1] / 'config' / 'follow.yaml'
+    # Use preview control and a timeout shorter than the test gaps.
+    follower_args = ['-p', 'tag_follower:controller_mode:=proportional',
+                     '-p', 'tag_follower:observation_timeout:=0.25']
     processes = []
     logs = []
     rclpy.init()
@@ -67,10 +70,12 @@ def main():
         for executable in ('follower', 'velocity_guard'):
             log = tempfile.TemporaryFile(mode='w+')
             logs.append(log)
-            processes.append(subprocess.Popen(
-                ['ros2', 'run', 'bunker_tag_follower', executable, '--ros-args',
-                 '--params-file', str(config)], stdout=log, stderr=log,
-                start_new_session=True))
+            command = ['ros2', 'run', 'bunker_tag_follower', executable, '--ros-args',
+                       '--params-file', str(config)]
+            if executable == 'follower':
+                command.extend(follower_args)
+            processes.append(subprocess.Popen(command, stdout=log, stderr=log,
+                                              start_new_session=True))
         assert client.wait_for_service(timeout_sec=8), 'Guard service missing'
         ready = time.monotonic()+8
         while time.monotonic() < ready and (not states or pub.get_subscription_count() == 0):
@@ -145,7 +150,7 @@ def main():
         logs.append(log)
         processes.append(subprocess.Popen(
             ['ros2', 'run', 'bunker_tag_follower', 'follower', '--ros-args',
-             '--params-file', str(config), '-p', 'mode:=mounted'],
+             '--params-file', str(config), *follower_args, '-p', 'tag_follower:mode:=mounted'],
             stdout=log, stderr=log, start_new_session=True))
         feed(seconds=1.2)
         assert preview[-1].linear.x == preview[-1].angular.z == 0, 'Missing extrinsics did not stop'
