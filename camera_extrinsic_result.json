@@ -1,0 +1,55 @@
+{
+  "samples_used": 30,
+  "samples_rejected_time_offset": 0,
+  "position_rms_m": 3.600451785178219,
+  "rotation_rms_deg": 36.55937950328444,
+  "position_error_p95_m": 6.835530102778804,
+  "rotation_error_p95_deg": 57.19605861490168,
+  "jacobian_effective_rank": 12,
+  "jacobian_parameter_count": 12,
+  "jacobian_condition_number": 617142372.6655154,
+  "vertical_translation_observable": false,
+  "quality": "poor",
+  "quality_note": "poor means do not apply this transform; RMS, observability, or conditioning failed",
+  "base_frame": "base_link",
+  "camera_optical_frame": "camera_color_optical_frame",
+  "base_T_camera_optical": {
+    "translation_m": [
+      -0.2574054500466247,
+      -0.5640782852454252,
+      0.22161791941315306
+    ],
+    "quaternion_xyzw": [
+      -0.507764394696287,
+      0.5139446623743047,
+      -0.4833525060799636,
+      0.49437491680089724
+    ],
+    "rpy_rad": [
+      -1.6147446441014932,
+      0.01730517776883156,
+      -1.5663331659403419
+    ]
+  },
+  "camera_link_frame": "camera_link",
+  "base_T_camera_link": {
+    "translation_m": [
+      -0.2574054500466247,
+      -0.5640782852454252,
+      0.22161791941315306
+    ],
+    "quaternion_xyzw": [
+      0.008601339199475644,
+      0.021990817094865556,
+      0.0024210715214580125,
+      0.9997182399757263
+    ],
+    "rpy_rad": [
+      0.01732189996755309,
+      0.0439417326486824,
+      0.005224146191872942
+    ]
+  },
+  "optimizer_success": true,
+  "optimizer_message": "`ftol` termination condition is satisfied."
+}
