@@ -109,3 +109,21 @@ ros2 topic info /cmd_vel -v
 从已建图区域启动。在 RViz 确认车辆位姿、雷达扫描和旧图墙面一致，并确认代价地图能显示现场障碍。首次在开阔处用工具栏的 **Nav2 Goal** 选一个近距离目标，拖出箭头设置目标朝向。如需取消，在 **Navigation 2** 面板取消当前任务。本机已验证 Nav2 启动、地图接收、导航接口和底盘订阅，实车自主到点仍需现场验证。
 
 外参、旧图重定位及栅格图导出见 [Bunker 建图与导航流程](BUNKER_建图与导航流程.md)。
+
+## 在 RViz 保存命名地点
+
+另开加载过工作区的终端，为当前地图指定一个地点文件，再输入要保存的名字：
+
+```bash
+PLACES="$HOME/agx_ws/map/bunker_real_rgbd_lidar_20261206_153545_219926.places.yaml"
+ros2 run bunker_named_places places --config "$PLACES" pick "实验室门口"
+```
+
+看到等待选点提示后，在导航 RViz 里选择 **2D Goal Pose**，在地图上按下鼠标并拖出朝向箭头，松开后会保存位置和朝向。这个工具使用 `/bunker/named_place_pose`，选点时车不会移动。**Nav2 Goal** 用于立即开始导航。更新同名地点时给 `pick` 加 `--replace`。
+
+```bash
+ros2 run bunker_named_places places --config "$PLACES" list
+ros2 run bunker_named_places places --config "$PLACES" go "实验室门口"
+```
+
+`go` 会向当前 Nav2 发送目标。换图后使用与新地图对应的地点 YAML。

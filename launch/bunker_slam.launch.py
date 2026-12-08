@@ -2,6 +2,7 @@
 import os
 import subprocess
 from datetime import datetime
+from math import isfinite
 from pathlib import Path
 
 from ament_index_python.packages import PackageNotFoundError, get_package_share_path
@@ -10,6 +11,7 @@ from launch.actions import (
     DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, LogInfo, OpaqueFunction,
     SetEnvironmentVariable,
 )
+from launch.conditions import IfCondition
 from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -21,14 +23,13 @@ WORKSPACE = next(
 )
 
 
-def load_rtabmap_environment(package):
-    prefix = Path.home() / 'rtabmap_ros' / 'install'
+def load_package_environment(package, prefix):
     try:
-        share_path = get_package_share_path(package)
+        return get_package_share_path(package)
     except PackageNotFoundError:
         setup = prefix / 'local_setup.bash'
         if not setup.is_file():
-            raise RuntimeError(f'ROS package {package} is missing. Build RTAB-Map ROS first.') from None
+            raise RuntimeError(f'ROS package {package} is missing. Build the workspace at {prefix.parent}.') from None
         environment = subprocess.check_output([
             '/bin/bash', '-c', 'source "$1" >&2 && /usr/bin/env -0', 'bash', str(setup),
         ])
@@ -36,8 +37,12 @@ def load_rtabmap_environment(package):
             name, _, value = entry.partition('=')
             if name in {'AMENT_PREFIX_PATH', 'LD_LIBRARY_PATH', 'PATH', 'PYTHONPATH'}:
                 os.environ[name] = value
-        share_path = get_package_share_path(package)
+        return get_package_share_path(package)
 
+
+def load_rtabmap_environment(package):
+    prefix = Path.home() / 'rtabmap_ros' / 'install'
+    share_path = load_package_environment(package, prefix)
     lib_dir = str(Path.home() / '.local' / 'rtabmap-0.24.2' / 'lib')
     library_paths = os.environ.get('LD_LIBRARY_PATH', '').split(os.pathsep)
     if share_path.is_relative_to(prefix) and Path(lib_dir).is_dir() and lib_dir not in library_paths:
@@ -70,6 +75,17 @@ def launch_stack(context):
         raise RuntimeError('odom_source:=visual and fused are available for scene:=real.')
     sensor = LaunchConfiguration('mapping_sensor').perform(context)
     with_scan = sensor == 'rgbd_lidar'
+    optimize_max_error = LaunchConfiguration('optimize_max_error').perform(context)
+    threshold = 200.0
+    if optimize_max_error:
+        if scene != 'real' or not with_scan:
+            raise RuntimeError('optimize_max_error requires real RGB-D + LiDAR mapping.')
+        try:
+            threshold = float(optimize_max_error)
+        except ValueError:
+            raise RuntimeError('optimize_max_error must be a positive number.') from None
+        if not isfinite(threshold) or threshold <= 0:
+            raise RuntimeError('optimize_max_error must be a positive number.')
     suffix = '_rgbd_lidar' if with_scan else ''
     db_arg = LaunchConfiguration('database_path').perform(context)
     default_db = WORKSPACE / 'map' / f'bunker_{scene}{suffix}.db'
@@ -125,7 +141,7 @@ def launch_stack(context):
         fused = odom_source == 'fused'
         actions.append(Node(
             package='rtabmap_odom', executable='rgbd_odometry', name='bunker_rgbd_odometry',
-            output='screen',
+            output='own_log',
             parameters=[{
                 'frame_id': 'base_link',
                 'odom_frame_id': 'odom',
@@ -142,6 +158,30 @@ def launch_stack(context):
 
     scan_arguments = {}
     if with_scan:
+        if LaunchConfiguration('start_lidar_driver').perform(context) == 'true':
+            driver_share = load_package_environment(
+                'vp100_ros2', Path.home() / 'originbot_lidar_ws' / 'install',
+            )
+            actions.append(Node(
+                package='vp100_ros2', executable='vp100_ros2_node', name='vp100_ros2_node',
+                output='own_log',
+                parameters=[
+                    str(driver_share / 'params' / 'vp100.yaml'),
+                    {'frame_id': LaunchConfiguration('lidar_frame')},
+                ],
+                remappings=[('scan', LaunchConfiguration('scan_topic'))],
+            ))
+        actions.append(Node(
+            package='tf2_ros', executable='static_transform_publisher',
+            name='bunker_slam_lidar_tf', output='own_log',
+            condition=IfCondition(LaunchConfiguration('publish_lidar_tf')),
+            arguments=[
+                '--frame-id', 'base_link', '--child-frame-id', LaunchConfiguration('lidar_frame'),
+                '--x', LaunchConfiguration('lidar_x'), '--y', LaunchConfiguration('lidar_y'),
+                '--z', LaunchConfiguration('lidar_z'), '--roll', LaunchConfiguration('lidar_roll'),
+                '--pitch', LaunchConfiguration('lidar_pitch'), '--yaw', LaunchConfiguration('lidar_yaw'),
+            ],
+        ))
         scan_arguments = {
             'cfg': str(lidar_config),
             'subscribe_scan': 'true',
@@ -150,6 +190,8 @@ def launch_stack(context):
             'odom_tf_linear_variance': '0.001',
             'odom_tf_angular_variance': '0.001',
         }
+        scan_arguments['args'] = f'--RGBD/OptimizeMaxError {threshold:g}'
+        actions.append(LogInfo(msg=f'RTAB-Map RGBD/OptimizeMaxError: {threshold:g}'))
     actions.append(
         include(
             'rtabmap_launch', 'rtabmap.launch.py',
@@ -157,7 +199,8 @@ def launch_stack(context):
             frame_id='base_link', visual_odometry='false', odom_topic='/odom',
             odom_frame_id='odom' if with_scan or odom_source == 'fused' else '',
             rgb_topic='/camera/color/image_raw', depth_topic=LaunchConfiguration('depth_topic'),
-            camera_info_topic='/camera/color/camera_info', rgbd_sync='true',
+            camera_info_topic='/camera/color/camera_info', rgbd_sync='true', depth='false',
+            slam_output='own_log',
             approx_sync='true', qos='1', rtabmap_viz=rtabmap_viz, rviz='false', **scan_arguments,
         ),
     )
@@ -195,6 +238,28 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'database_path', default_value='',
             description='Defaults to map/bunker_<scene>[_rgbd_lidar].db',
+        ),
+        DeclareLaunchArgument(
+            'start_lidar_driver', default_value='true', choices=['true', 'false'],
+            description='Start the OriginBot VP100L driver in real RGB-D + LiDAR mode',
+        ),
+        DeclareLaunchArgument(
+            'publish_lidar_tf', default_value='true', choices=['true', 'false'],
+            description='Publish base_link to lidar_frame in real RGB-D + LiDAR mode',
+        ),
+        DeclareLaunchArgument(
+            'lidar_frame', default_value='laser_link', description='Real LaserScan header.frame_id',
+        ),
+        # Initial mount estimate: 0.15 m above the Astra, yaw +90 degrees viewed from above.
+        DeclareLaunchArgument('lidar_x', default_value='0.090'),
+        DeclareLaunchArgument('lidar_y', default_value='0.0'),
+        DeclareLaunchArgument('lidar_z', default_value='0.689'),
+        DeclareLaunchArgument('lidar_roll', default_value='0.0'),
+        DeclareLaunchArgument('lidar_pitch', default_value='0.0'),
+        DeclareLaunchArgument('lidar_yaw', default_value='1.5707963267948966'),
+        DeclareLaunchArgument(
+            'optimize_max_error', default_value='',
+            description='Override the real RGB-D + LiDAR graph error ratio (effective default: 200)',
         ),
         DeclareLaunchArgument('scan_topic', default_value='/scan', description='Real LaserScan topic'),
         DeclareLaunchArgument(

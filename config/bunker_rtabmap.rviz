@@ -1,88 +1,243 @@
 Panels:
   - Class: rviz_common/Displays
+    Help Height: 70
     Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /RGB-D Color Map1
+      Splitter Ratio: 0.5
+    Tree Height: 266
   - Class: rviz_common/Views
+    Expanded:
+      - /Current View1
     Name: Views
+    Splitter Ratio: 0.5
 Visualization Manager:
   Class: ""
   Displays:
-    - Class: rviz_default_plugins/Map
-      Name: RTAB-Map Occupancy Grid
-      Alpha: 1
+    - Alpha: 1
+      Class: rviz_default_plugins/Map
       Color Scheme: map
       Draw Behind: true
       Enabled: true
+      Name: RTAB-Map Occupancy Grid
       Topic:
         Depth: 1
         Durability Policy: Transient Local
+        Filter size: 10
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /rtabmap/map
-      Value: true
-    - Class: rviz_default_plugins/TF
-      Name: TF
-      Enabled: true
-      Show Axes: true
-      Show Arrows: true
-      Show Names: true
-      Value: true
-    - Class: rviz_default_plugins/PointCloud2
-      Name: RTAB-Map 3D Map
-      Enabled: true
-      Topic:
-        Depth: 2
+      Update Topic:
+        Depth: 5
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /rtabmap/cloud_map
-      Style: Flat Squares
-      Size (Pixels): 2
-      Size (m): 0.02
-      Color Transformer: RGB8
-      Use Fixed Frame: true
+        Value: /rtabmap/map_updates
+      Use Timestamp: false
       Value: true
-    - Class: rviz_default_plugins/LaserScan
-      Name: 2D LiDAR
-      Enabled: false
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Frame Timeout: 15
+      Frames:
+        All Enabled: true
+        base_link:
+          Value: true
+        camera_color_frame:
+          Value: true
+        camera_color_optical_frame:
+          Value: true
+        camera_depth_frame:
+          Value: true
+        camera_depth_optical_frame:
+          Value: true
+        camera_link:
+          Value: true
+        laser_link:
+          Value: true
+        map:
+          Value: true
+        odom:
+          Value: true
+      Marker Scale: 1
+      Name: TF
+      Show Arrows: true
+      Show Axes: true
+      Show Names: true
+      Tree:
+        map:
+          odom:
+            base_link:
+              camera_link:
+                camera_color_frame:
+                  camera_color_optical_frame:
+                    {}
+                camera_depth_frame:
+                  camera_depth_optical_frame:
+                    {}
+              laser_link:
+                {}
+      Update Interval: 0
+      Value: true
+    - Alpha: 1
+      Autocompute Intensity Bounds: true
+      Autocompute Value Bounds:
+        Max Value: 10
+        Min Value: -10
+        Value: true
+      Axis: Z
+      Channel Name: intensity
+      Class: rviz_default_plugins/PointCloud2
+      Color: 255; 255; 255
+      Color Transformer: RGB8
+      Decay Time: 0
+      Enabled: true
+      Invert Rainbow: false
+      Max Color: 255; 255; 255
+      Max Intensity: 4096
+      Min Color: 0; 0; 0
+      Min Intensity: 0
+      Name: Occupancy Grid Cloud
+      Position Transformer: XYZ
+      Selectable: true
+      Size (Pixels): 2
+      Size (m): 0.019999999552965164
+      Style: Flat Squares
+      Topic:
+        Depth: 2
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /rtabmap/cloud_map
+      Use Fixed Frame: true
+      Use rainbow: true
+      Value: true
+    - Alpha: 1
+      Autocompute Intensity Bounds: true
+      Autocompute Value Bounds:
+        Max Value: 10
+        Min Value: -10
+        Value: true
+      Axis: Z
+      Channel Name: intensity
+      Class: rviz_default_plugins/LaserScan
       Color: 237; 51; 59
       Color Transformer: FlatColor
-      Style: Points
+      Decay Time: 0
+      Enabled: true
+      Invert Rainbow: false
+      Max Color: 255; 255; 255
+      Max Intensity: 4096
+      Min Color: 0; 0; 0
+      Min Intensity: 0
+      Name: 2D LiDAR
+      Position Transformer: XYZ
+      Selectable: true
       Size (Pixels): 3
+      Size (m): 0.009999999776482582
+      Style: Points
       Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
         Reliability Policy: Best Effort
         Value: /scan
-      Value: false
-    - Class: rtabmap_rviz_plugins/MapCloud
-      Name: RGB-D Color Map
-      Enabled: false
-      Cloud from scan: false
+      Use Fixed Frame: true
+      Use rainbow: true
+      Value: true
+    - Alpha: 1
+      Autocompute Intensity Bounds: true
+      Autocompute Value Bounds:
+        Max Value: 10
+        Min Value: -10
+        Value: true
+      Axis: Z
+      Channel Name: intensity
+      Class: rtabmap_rviz_plugins/MapCloud
       Cloud decimation: 4
+      Cloud from scan: false
       Cloud max depth (m): 4
+      Cloud min depth (m): 0
+      Cloud voxel size (m): 0.009999999776482582
+      Color: 255; 255; 255
       Color Transformer: RGB8
+      Download graph: false
+      Download map: false
+      Download namespace: /rtabmap/rtabmap
+      Enabled: true
+      Filter ceiling (m): 0
+      Filter floor (m): 0
+      Invert Rainbow: false
+      Max Color: 255; 255; 255
+      Max Intensity: 4096
+      Min Color: 0; 0; 0
+      Min Intensity: 0
+      Name: RGB-D Color Map
+      Node filtering angle (degrees): 30
+      Node filtering radius (m): 0
+      Position Transformer: XYZ
+      Size (Pixels): 2
+      Size (m): 0.019999999552965164
+      Style: Flat Squares
       Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /rtabmap/mapData
-      Value: false
+      Use Fixed Frame: true
+      Use rainbow: true
+      Value: true
+  Enabled: true
   Global Options:
+    Background Color: 48; 48; 48
     Fixed Frame: map
     Frame Rate: 20
+  Name: root
   Tools:
     - Class: rviz_default_plugins/Interact
+      Hide Inactive Objects: true
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Select
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
   Views:
     Current:
       Class: rviz_default_plugins/ThirdPersonFollower
-      Name: Bunker Follow View
-      Distance: 4
-      Pitch: 0.4
-      Yaw: 3.141593
-      Target Frame: base_link
+      Distance: 24.061132431030273
+      Enable Stereo Rendering:
+        Stereo Eye Separation: 0.05999999865889549
+        Stereo Focal Distance: 1
+        Swap Stereo Eyes: false
+        Value: false
       Focal Point:
-        X: 1.3
+        X: 1.2999999523162842
         Y: 0
         Z: 0
+      Focal Shape Fixed Size: true
+      Focal Shape Size: 0.05000000074505806
+      Invert Z Axis: false
+      Name: Current View
+      Near Clip Distance: 0.009999999776482582
+      Pitch: 1.2597966194152832
+      Target Frame: base_link
+      Value: ThirdPersonFollower (rviz_default_plugins)
+      Yaw: 3.3866019248962402
     Saved: ~
 Window Geometry:
-  Width: 1100
+  Displays:
+    collapsed: false
   Height: 750
+  Hide Left Dock: false
+  Hide Right Dock: false
+  QMainWindow State: 000000ff00000000fd0000000100000000000001cb00000294fc0200000002fb000000100044006900730070006c006100790073010000003d0000018d000000c900fffffffb0000000a0056006900650077007301000001d000000101000000a400ffffff0000027b0000029400000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  Views:
+    collapsed: false
+  Width: 1100
+  X: 186
+  Y: 127

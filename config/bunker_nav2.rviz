@@ -54,6 +54,9 @@ Visualization Manager:
     - Class: rviz_default_plugins/Interact
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /bunker/named_place_pose
     - Class: nav2_rviz_plugins/GoalTool
   Views:
     Current:

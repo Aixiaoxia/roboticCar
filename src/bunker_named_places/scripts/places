@@ -9,6 +9,7 @@ import tempfile
 import time
 
 from action_msgs.msg import GoalStatus
+from geometry_msgs.msg import PoseStamped
 from nav2_msgs.action import NavigateToPose
 import rclpy
 from rclpy.action import ActionClient
@@ -51,6 +52,14 @@ def save_place(path, name, frame, pose, replace):
                 temporary_path.unlink(missing_ok=True)
 
 
+def planar_pose(position, rotation):
+    yaw = math.atan2(
+        2 * (rotation.w * rotation.z + rotation.x * rotation.y),
+        1 - 2 * (rotation.y ** 2 + rotation.z ** 2),
+    )
+    return {'x': position.x, 'y': position.y, 'yaw': yaw}
+
+
 def current_pose(node, frame, base_frame, timeout):
     buffer = Buffer()
     listener = TransformListener(buffer, node)
@@ -59,13 +68,7 @@ def current_pose(node, frame, base_frame, timeout):
         while rclpy.ok():
             try:
                 transform = buffer.lookup_transform(frame, base_frame, Time()).transform
-                position = transform.translation
-                rotation = transform.rotation
-                yaw = math.atan2(
-                    2 * (rotation.w * rotation.z + rotation.x * rotation.y),
-                    1 - 2 * (rotation.y ** 2 + rotation.z ** 2),
-                )
-                return {'x': position.x, 'y': position.y, 'yaw': yaw}
+                return planar_pose(transform.translation, transform.rotation)
             except TransformException as error:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -74,6 +77,35 @@ def current_pose(node, frame, base_frame, timeout):
         raise RuntimeError('ROS 已关闭')
     finally:
         listener.unregister()
+
+
+def rviz_pose(node, frame, timeout):
+    topic = '/bunker/named_place_pose'
+    pose = None
+
+    def receive(message):
+        nonlocal pose
+        if message.header.frame_id != frame:
+            node.get_logger().warning(f'请将 RViz Fixed Frame 设为 {frame}，然后重新选点')
+            return
+        candidate = planar_pose(message.pose.position, message.pose.orientation)
+        if all(math.isfinite(value) for value in candidate.values()):
+            pose = candidate
+
+    subscription = node.create_subscription(PoseStamped, topic, receive, 1)
+    try:
+        print(f'等待 RViz 的 2D Goal Pose 选点（{topic}）…', flush=True)
+        deadline = time.monotonic() + timeout
+        while pose is None and rclpy.ok():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError('等待 RViz 选点超时')
+            rclpy.spin_once(node, timeout_sec=min(0.2, remaining))
+        if pose is None:
+            raise RuntimeError('ROS 已关闭')
+        return pose
+    finally:
+        node.destroy_subscription(subscription)
 
 
 def navigate(node, action_name, frame, pose, timeout):
@@ -122,6 +154,10 @@ def main():
     record.add_argument('--base-frame', default='base_link')
     record.add_argument('--replace', action='store_true')
     record.add_argument('--timeout', type=float, default=5.0)
+    pick = commands.add_parser('pick', help='保存 RViz 选中的位置和朝向')
+    pick.add_argument('name', help='地点名称')
+    pick.add_argument('--replace', action='store_true')
+    pick.add_argument('--timeout', type=float, default=60.0)
     go = commands.add_parser('go', help='发送命名地点给 Nav2')
     go.add_argument('name', help='地点名称')
     go.add_argument('--action', default='/navigate_to_pose')
@@ -131,7 +167,8 @@ def main():
     path = args.config.expanduser().resolve()
 
     try:
-        if args.command == 'record' and not path.exists():
+        saving = args.command in ('record', 'pick')
+        if saving and not path.exists():
             config = {'frame_id': 'map', 'places': {}}
         else:
             config = read_config(path)
@@ -149,14 +186,17 @@ def main():
             raise ValueError('请提供非空地点名和正数超时')
         if args.command == 'go' and name not in places:
             raise ValueError(f'配置中没有地点「{name}」')
-        if args.command == 'record' and name in places and not args.replace:
+        if saving and name in places and not args.replace:
             raise ValueError(f'地点「{name}」已存在。要更新它，请加 --replace')
 
         rclpy.init(args=[])
         node = rclpy.create_node('bunker_named_places')
         try:
-            if args.command == 'record':
-                pose = current_pose(node, frame, args.base_frame, args.timeout)
+            if saving:
+                if args.command == 'record':
+                    pose = current_pose(node, frame, args.base_frame, args.timeout)
+                else:
+                    pose = rviz_pose(node, frame, args.timeout)
                 save_place(path, name, frame, pose, args.replace)
                 print(f'已保存「{name}」到 {path}，{frame} {pose}')
             else:

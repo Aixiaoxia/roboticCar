@@ -17,7 +17,7 @@ ros2 launch bunker_bringup bunker_hardware.launch.py
 
 新机器按[依赖和补丁构建说明](SLAM_AND_REPOSITORY.md)准备工作区并加载相应环境。需要隔离仿真和真车时，在各自的终端设置不同的 `ROS_DOMAIN_ID`，同一套流程的所有节点和命令使用同一个域。
 
-建图、定位和导航默认随 SLAM launch 打开 RViz；无桌面环境时可加 `rviz:=false`。真车 RViz 默认从车后上方看向车头前方，随 `base_link` 平移和转向，同时显示三维建图点云 `/rtabmap/cloud_map`、二维栅格地图 `/rtabmap/map` 和 TF。滚轮可调整跟随距离。
+建图、定位和导航默认随 SLAM launch 打开 RViz；无桌面环境时可加 `rviz:=false`。真车 RViz 默认从车后上方看向车头前方，随 `base_link` 平移和转向，同时显示由 `/rtabmap/mapData` 重建的 RGB-D 彩色点云、二维栅格地图 `/rtabmap/map` 和 TF。滚轮可调整跟随距离。**RGB-D Color Map** 用建图关键帧的 RGB、深度和优化位姿重建三维点云。
 
 项目默认地图目录是 `/home/aixiaoxiao/agx_ws/map`。House 使用 `bunker_house.db`，真车使用 `bunker_real.db`。启动时可用 `database_path:=/绝对路径/文件.db` 指定其他数据库。
 
@@ -34,7 +34,7 @@ ros2 launch bunker_bringup bunker_hardware.launch.py
 | 真车 | `map/bunker_real.db` | `map/bunker_real_rgbd_lidar.db` |
 
 加载旧图定位或导航时沿用建图时的 `mapping_sensor`；另存的地图要传入实际的 `database_path`。
-需要 RTAB-Map 窗口可加 `rtabmap_viz:=true`。在 RViz 可勾选 **2D LiDAR** 和 **RGB-D Color Map**。
+需要 RTAB-Map 窗口可加 `rtabmap_viz:=true`。在 RViz 可勾选 **2D LiDAR**。实机的 **RGB-D Color Map** 默认开启，随着建图关键帧实时更新。中途打开时，可以用该项下的 **Download map** 补载之前采集的彩色地图。已经打开的实机 RViz 若提示找不到地图服务，将 **Download namespace** 改为 `/rtabmap/rtabmap` 后重试。
 实机扫描话题不同时，把 **2D LiDAR** 显示项的 Topic 改为实际话题。
 
 使用随项目安装的 RTAB-Map 工作区时，更新代码后重新安装 House 模型、launch 和融合参数：
@@ -167,22 +167,18 @@ ros2 launch bunker_bringup bunker_slam.launch.py scene:=real mode:=localize
 
 ### 真车 RGB-D + 2D 雷达
 
-按实际雷达型号安装 ROS 2 驱动。可在独立终端启动驱动，也可将其已配置好的 launch 文件传给
-`bunker_hardware.launch.py` 的 `lidar_launch:=/绝对路径/驱动.launch.py`。需要传型号专用参数时，
-可直接运行厂家驱动 launch 并按厂家用法传参。雷达输入为 `sensor_msgs/msg/LaserScan`；
-用 `ros2 topic echo /scan --once --field header` 查看时间戳和 `frame_id`。
-雷达与 Astra、底盘需要使用同一个 ROS 域和时间基准。
+实机融合模式默认启动 OriginBot VP100L 驱动，从 `/dev/ttyUSB0` 读取扫描并发布到 `/scan`。
+驱动使用已加载的 `vp100_ros2`；未加载时，建图入口从 `~/originbot_lidar_ws/install` 加载它。
+驱动已在本机单独编译。使用外部驱动时，在建图入口加 `start_lidar_driver:=false`。
+雷达、Astra、底盘和 RTAB-Map 使用同一个 ROS 域和时间基准。
 
-如果 URDF 或驱动已经提供 `base_link` 到扫描坐标系的 TF，保留已有发布者。如果需要由
-Bunker 硬件 launch 发布静态 TF，传入名称和测量值，平移单位为米，角度为弧度。下面的环境变量填入实测值：
-
-```bash
-ros2 launch bunker_bringup bunker_hardware.launch.py port_name:=can0 \
-  lidar_frame:="$LIDAR_FRAME" lidar_x:="$LIDAR_X" lidar_y:="$LIDAR_Y" lidar_z:="$LIDAR_Z" \
-  lidar_roll:="$LIDAR_ROLL" lidar_pitch:="$LIDAR_PITCH" lidar_yaw:="$LIDAR_YAW"
-
-ros2 run tf2_ros tf2_echo base_link "$LIDAR_FRAME"
-```
+实机选择融合模式时，SLAM launch 默认发布 `base_link → laser_link`。初始值按雷达在相机正上方
+约 15 cm 估算，平移为 `(0.090, 0.0, 0.689)` m。雷达水平安装，从上往下看相对车头逆时针
+旋转 90°，默认 `lidar_yaw:=1.5707963267948966`。用 `lidar_frame` 指定实际
+`LaserScan.header.frame_id`，并用 `lidar_x/y/z`、`lidar_roll/pitch/yaw` 覆盖为实测外参（米、弧度）。
+如果 URDF、驱动或 Bunker 硬件 launch 已发布同一个雷达 TF，在 SLAM launch 传入
+`publish_lidar_tf:=false`。启动融合建图后可用 `ros2 run tf2_ros tf2_echo base_link laser_link`
+检查变换，末尾替换为实际扫描帧名。
 
 另开终端启动建图。将 `scan_topic` 改为实际话题。默认 `qos_scan:=2`（Best Effort），
 如需指定 Reliable 可用 `qos_scan:=1`。使用视觉或轮速辅助视觉里程计时，硬件和 SLAM 的
@@ -190,7 +186,7 @@ ros2 run tf2_ros tf2_echo base_link "$LIDAR_FRAME"
 
 ```bash
 ros2 launch bunker_bringup bunker_slam.launch.py scene:=real mode:=map \
-  mapping_sensor:=rgbd_lidar scan_topic:=/scan rtabmap_viz:=true
+  mapping_sensor:=rgbd_lidar
 ```
 
 开始遥控前，检查 `/scan`、配准后的 RGB-D 相机话题及 `odom → base_link` TF，
@@ -205,6 +201,10 @@ ros2 launch bunker_bringup bunker_slam.launch.py scene:=real mode:=map \
 可按[轮速与视觉融合建图方案](BUNKER_轮速与视觉融合建图方案.md)切换轮速、视觉和融合模式，比较走廊建图效果。
 
 ## 5. 快速排查
+
+实机建图终端显示启动状态、数据库路径和进程异常退出提示。RTAB-Map、图像同步、雷达和 RViz
+的详细输出（包括 PCL 输出）写入启动时显示的 `~/.ros/log/...` 会话目录，按进程区分。
+
 
 | 现象 | 检查 |
 | --- | --- |
