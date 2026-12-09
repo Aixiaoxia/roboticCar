@@ -1,3 +1,19 @@
+## 香橙派实车配置
+
+香橙派与其他机器共用本仓库根目录的 `src/`、`launch/` 和 `scripts/`，无需嵌套工作区。
+Linux 工作区中的 AprilTag 检测与 TF 异步匹配修复已合入主代码；主项目的 PD/PID、调参面板、雷达建图及命名地点功能继续保留。
+
+实车比例控制参数单独保存在 `config/follow_proportional.yaml`：前进速度上限 0.2 m/s、角速度上限 0.1 rad/s、深度停车阈值 0.3 m、目标观测超时 0.25 秒。默认 `follow_config.yaml` 仍链接到原主项目配置。
+
+依赖初始化和补丁步骤见 [依赖与构建说明](docs/SLAM_AND_REPOSITORY.md)。首次构建前按该说明准备依赖；相机还需要 `libuvc-dev` 和 `nlohmann-json3-dev`。在 Ubuntu 22.04 / ROS 2 Humble 环境中，从仓库根目录执行：
+
+```bash
+bash scripts/build_humble.sh
+bash scripts/start_all.sh config:="$PWD/config/follow_proportional.yaml"
+```
+
+修改配置前先禁用跟随并确认车停，再退出并重新启动。该配置保留现场的深度检查开关选择，启动前核对配置内容。
+
 # ROS 2 Humble 工作空间
 
 此工作空间包含 ugv_sdk 和 scout_ros2（humble 分支），适用于 Scout 系列。

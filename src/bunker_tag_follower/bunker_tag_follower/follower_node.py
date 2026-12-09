@@ -2,6 +2,7 @@
 import json
 import math
 import time
+from collections import deque
 from copy import deepcopy
 from dataclasses import replace
 
@@ -79,7 +80,7 @@ class TagFollower(Node):
         self.relative_velocity = None
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
-        self.pending = None
+        self.pending = deque(maxlen=16)
         self.observation = None
         self.last_seen_stamp = -1
         self.last_accepted_stamp = -1
@@ -120,7 +121,8 @@ class TagFollower(Node):
         return SetParametersResult(successful=True)
 
     def reset_target(self, reason):
-        self.pending = self.observation = None
+        self.pending.clear()
+        self.observation = None
         self.kf.reset()
         self.raw_position = self.relative_velocity = None
         self.stable_count = 0
@@ -202,31 +204,40 @@ class TagFollower(Node):
             return
         if not valid:
             # A missed frame does not renew the last observation's deadline.
-            if self.observation is None and self.pending is None:
+            if self.observation is None and not self.pending:
                 self.reason = 'target_missing_or_rejected'
             return
-        self.pending = (msg.header, time.monotonic())
+        self.pending.append((stamp, msg.header, time.monotonic()))
 
     def update_target(self):
-        if self.pending is None:
+        if not self.pending:
             return
-        header, received = self.pending
-        stamp = header.stamp.sec*10**9 + header.stamp.nanosec
         now = self.get_clock().now().nanoseconds
+        steady_now = time.monotonic()
         timeout = self.settings['observation_timeout']
-        if (not -0.05 <= (now-stamp)/1e9 <= timeout
-                or time.monotonic()-received > timeout):
-            self.pending = None
+        while self.pending:
+            stamp, _, received = self.pending[0]
+            if -0.05 <= (now-stamp)/1e9 <= timeout and steady_now-received <= timeout:
+                break
+            self.pending.popleft()
+        if not self.pending:
             if self.observation is None:
                 self.reset_target('observation_timeout')
             return
+
         optical_planar = (self.settings['mode'] == 'handheld'
                           or self.settings['centered_forward_mount'])
-        frame = header.frame_id if optical_planar else self.settings['base_frame']
-        try:
-            transform = self.buffer.lookup_transform(
-                frame, self.settings['tag_frame'], Time.from_msg(header.stamp)).transform
-        except TransformException:
+        # Detection and TF arrive on separate topics. Keep newer pending frames
+        # when an earlier, still-fresh frame is the newest one with a transform.
+        for stamp, header, received in reversed(self.pending):
+            frame = header.frame_id if optical_planar else self.settings['base_frame']
+            try:
+                transform = self.buffer.lookup_transform(
+                    frame, self.settings['tag_frame'], Time.from_msg(header.stamp)).transform
+                break
+            except TransformException:
+                continue
+        else:
             self.reason = 'waiting_for_matching_tf'
             return
         t = transform.translation
@@ -249,7 +260,8 @@ class TagFollower(Node):
         self.last_accepted_stamp = stamp
         self.stable_count += 1
         self.observation = (forward, left, header, received)
-        self.pending = None
+        while self.pending and self.pending[0][0] <= stamp:
+            self.pending.popleft()
         pose = PoseStamped()
         pose.header.stamp = header.stamp
         pose.header.frame_id = frame

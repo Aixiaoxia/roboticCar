@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from collections import deque
 
 # Do not discover or publish to the real robot graph.
 os.environ['ROS_DOMAIN_ID'] = '177'
@@ -46,7 +47,8 @@ def main():
         while time.monotonic() < end:
             rclpy.spin_once(node, timeout_sec=0.01)
 
-    def feed(x=0., z=2., visible=True, seconds=0.5):
+    def feed(x=0., z=2., visible=True, seconds=0.5, tf_delay=0.0):
+        pending_tf = deque()
         end = time.monotonic()+seconds
         while time.monotonic() < end:
             stamp = node.get_clock().now().to_msg()
@@ -56,7 +58,9 @@ def main():
             tf.child_frame_id = 'target_tag'
             tf.transform.translation.x, tf.transform.translation.z = x, z
             tf.transform.rotation.w = 1.
-            broadcaster.sendTransform(tf)
+            pending_tf.append((time.monotonic(), tf))
+            while pending_tf and time.monotonic() - pending_tf[0][0] >= tf_delay:
+                broadcaster.sendTransform(pending_tf.popleft()[1])
             msg = AprilTagDetectionArray()
             msg.header = tf.header
             if visible:
@@ -96,6 +100,14 @@ def main():
             assert result.done(), name
             assert [v.double_value for v in result.result().values] == [
                 shared['max_linear'], shared['max_angular']], name
+        # Detection messages can arrive before the TF for their timestamps.
+        # New detections must not overwrite older frames still waiting for TF.
+        feed(seconds=1.5, tf_delay=0.08)
+        delayed_state = json.loads(states[-1])
+        assert delayed_state['acquired_frames'] >= 5, 'Delayed TF starved target updates'
+        assert preview[-1].linear.x > 0, 'Delayed matching TF did not produce motion'
+        spin(.35)
+        assert preview[-1].linear.x == preview[-1].angular.z == 0, 'Delayed TF kept stale target alive'
         feed(seconds=1.5)
         assert preview and preview[-1].linear.x > 0, 'Centered target did not produce forward preview: ' + str(states[-6:])
         assert guarded and guarded[-1].linear.x == 0, 'Guard was enabled at startup'
